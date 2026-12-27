@@ -2,6 +2,7 @@ mod cli_wrap;
 mod commands;
 mod config;
 mod d3dx_ini;
+mod game_config;
 mod importers;
 mod injector;
 mod launchers;
@@ -26,6 +27,11 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_app_state,
+            commands::save_app_preferences,
+            commands::get_steam_launch_status,
+            commands::apply_steam_launch_options,
+            commands::remove_steam_launch_options,
+            commands::check_app_update,
             commands::set_last_view,
             commands::set_data_dir,
             commands::scan_launchers,

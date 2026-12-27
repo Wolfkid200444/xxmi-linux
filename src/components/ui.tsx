@@ -48,7 +48,7 @@ export function Segments<T extends string | number>({
     <div
       role="group"
       aria-label={label}
-      className="inline-flex bg-terminal border border-white/5 rounded-lg p-0.5"
+      className="inline-flex bg-rail border border-[#565b5e]/50 rounded-[7px] p-0.5"
     >
       {choices.map(([v, text]) => (
         <button
@@ -56,7 +56,7 @@ export function Segments<T extends string | number>({
           type="button"
           aria-pressed={v === value}
           onClick={() => change(v)}
-          className={`rounded-md text-xs px-2.5 py-1 border whitespace-nowrap ${v === value ? "bg-section border-white/10 shadow-xs" : "secondary hover:text-white border-transparent"}`}
+          className={`rounded-md text-xs px-2.5 py-1 whitespace-nowrap ${v === value ? "bg-[#3b3e40] text-white" : "secondary hover:text-white"}`}
         >
           {text}
         </button>

@@ -4,9 +4,9 @@ pub use processes::{running_importers, stop};
 use crate::{
     cli_wrap::{self, Plan},
     config::{Paths, Settings},
-    d3dx_ini,
+    d3dx_ini, game_config,
     importers::{self, Importer},
-    launchers::Kind,
+    launchers::{game_executable, steam, steam_options, Install, Kind},
     mods, packages,
 };
 use anyhow::{ensure, Context, Result};
@@ -28,6 +28,42 @@ use std::{
     thread,
     time::Duration,
 };
+
+#[derive(serde::Serialize)]
+pub struct SystemTools {
+    gamemode: bool,
+    mangohud: bool,
+}
+pub fn system_tools() -> SystemTools {
+    use std::os::unix::fs::PermissionsExt;
+    let path = env::var_os("PATH").unwrap_or_default();
+    let available = |name: &str| {
+        env::split_paths(&path).any(|dir| {
+            dir.join(name)
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+    };
+    SystemTools {
+        gamemode: available("gamemoderun"),
+        mangohud: available("mangohud"),
+    }
+}
+
+fn enhance_direct(plan: &mut Plan, settings: &Settings, tools: SystemTools) {
+    if settings.use_gamemode && tools.gamemode {
+        plan.game.insert(0, "gamemoderun".into());
+    }
+}
+
+fn start_hook(script: &str, plan: &Plan, app: Option<&tauri::AppHandle>) -> Result<Child> {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.arg("-c").arg(script).envs(&plan.env);
+    if let Some(dir) = &plan.game_dir {
+        cmd.current_dir(dir);
+    }
+    spawn(&mut cmd, app)
+}
 
 fn code(status: ExitStatus) -> i32 {
     status
@@ -171,7 +207,7 @@ pub fn execute(
         paths.data.join("bin/3dmloader.exe").is_file(),
         "Install 3dmloader first"
     );
-    d3dx_ini::apply(&dir, s)?;
+    d3dx_ini::apply(&dir, meta.id, s)?;
     packages::sync_libs(paths, meta.id)?;
     ensure!(dir.join("d3d11.dll").is_file(), "Install XXMI-Libs first");
     let mut signals = if headless {
@@ -180,6 +216,19 @@ pub fn execute(
         None
     };
     mods::sync_mods_link(&dir, s.mods_dir.as_deref())?;
+    if let Err(e) = game_config::apply(paths, meta.id, s, p.exe_dir.as_deref()) {
+        paths.log(&format!("Skipping {} game configuration: {e:#}", meta.id));
+    }
+    if let Some(script) = s.pre_launch.as_deref().filter(|s| !s.trim().is_empty()) {
+        let status = start_hook(script, &p, app)
+            .context("Pre-launch hook failed")?
+            .wait()?;
+        ensure!(
+            status.success(),
+            "Pre-launch hook exited with status {}",
+            code(status)
+        );
+    }
     paths.log(&format!("Starting {} in {}", p.summary, p.prefix.display()));
     let _loader = if let Some(args) = &p.loader {
         let log = File::options()
@@ -207,7 +256,30 @@ pub fn execute(
         game.current_dir(cwd);
     }
     game.process_group(0).envs(&p.env);
-    let mut start_game = || spawn(&mut game, app).context("Could not start game");
+    let mut start_game = || {
+        let child = spawn(&mut game, app).context("Could not start game")?;
+        // The Steam script invokes this inside the runtime after Proton starts.
+        if p.loader.is_some() {
+            if let Some(script) = s.post_load.as_deref().filter(|s| !s.trim().is_empty()) {
+                // Never wait on a user process while holding the direct-launch registry lock.
+                match start_hook(script, &p, app) {
+                    Ok(mut hook) => {
+                        let paths = paths.clone();
+                        thread::spawn(move || match hook.wait() {
+                            Ok(status) if status.success() => (),
+                            Ok(status) => paths.log(&format!(
+                                "Post-load hook exited with status {}",
+                                code(status)
+                            )),
+                            Err(e) => paths.log(&format!("Post-load hook failed: {e}")),
+                        });
+                    }
+                    Err(e) => paths.log(&format!("Post-load hook failed: {e:#}")),
+                }
+            }
+        }
+        Ok(child)
+    };
     let status = if let Some(ref mut signals) = signals {
         let mut child = start_game()?;
         loop {
@@ -236,17 +308,30 @@ enum Launch {
 fn resolve(paths: &Paths, id: &str) -> Result<Launch> {
     let meta = importers::get(id)?;
     let c = paths.load()?;
-    let mut s = c.settings[id].clone();
     let i = c
         .bindings
         .get(id)
         .context("Bind a game installation first")?;
-    if i.launcher == Kind::Steam && !s.direct_launch {
-        let app = i
-            .app_id
-            .as_deref()
-            .context("Missing Steam app ID")?
-            .parse::<u32>()?;
+    let root = (i.launcher == Kind::Steam)
+        .then(|| steam::bound_root(i))
+        .flatten();
+    plan_install(paths, meta, c.settings[id].clone(), i, root.as_deref())
+}
+
+fn plan_install(
+    paths: &Paths,
+    meta: &Importer,
+    mut s: Settings,
+    i: &Install,
+    root: Option<&Path>,
+) -> Result<Launch> {
+    let steam_app = (i.launcher == Kind::Steam)
+        .then(|| steam_options::bound_app(i))
+        .transpose()?;
+    if let Some(app) = steam_app.filter(|app| {
+        !s.direct_launch
+            && root.is_some_and(|root| steam_options::status(root, app, meta.id).has_wrapper)
+    }) {
         let mut cmd = if i.flatpak {
             let mut c = Command::new("flatpak");
             c.args(["run", "com.valvesoftware.Steam"]);
@@ -254,7 +339,7 @@ fn resolve(paths: &Paths, id: &str) -> Result<Launch> {
         } else {
             Command::new("steam")
         };
-        cmd.arg("-applaunch").arg(app.to_string());
+        cmd.arg("-applaunch").arg(app);
         return Ok(Launch::Steam(cmd));
     }
     let prefix = s
@@ -271,17 +356,43 @@ fn resolve(paths: &Paths, id: &str) -> Result<Launch> {
         .clone();
     let exe = s
         .exe
-        .as_ref()
-        .or(i.exe.as_ref())
-        .context("Select the game executable")?
-        .clone();
+        .clone()
+        .or_else(|| i.exe.clone())
+        .or_else(|| game_executable(i.game_path.as_deref()?, meta))
+        .context("Select the game executable")?;
     ensure!(exe.is_absolute(), "Select an absolute game executable path");
     ensure!(
         prefix.is_absolute() && prefix.is_dir(),
         "Select an existing absolute Wine prefix"
     );
-    let mut game = vec![runner.clone().into_os_string()];
-    if cli_wrap::basename(runner.as_os_str()) == "proton" {
+    let mut game = Vec::new();
+    let proton = cli_wrap::basename(runner.as_os_str()) == "proton";
+    if let Some(app) = steam_app {
+        s.env.insert("SteamAppId".into(), app.to_owned());
+        s.env.insert("SteamGameId".into(), app.to_owned());
+        if let Some(game_dir) = i.game_path.as_deref().or_else(|| exe.parent()) {
+            s.env.insert(
+                "STEAM_COMPAT_INSTALL_PATH".into(),
+                game_dir.display().to_string(),
+            );
+        }
+        if let Some(root) = root {
+            s.env
+                .entry("STEAM_COMPAT_CLIENT_INSTALL_PATH".into())
+                .or_insert_with(|| root.display().to_string());
+            if proton {
+                if let Some(runtime) = steam::runtime(root) {
+                    game.extend([
+                        runtime.into_os_string(),
+                        "--verb=waitforexitandrun".into(),
+                        "--".into(),
+                    ]);
+                }
+            }
+        }
+    }
+    game.push(runner.clone().into_os_string());
+    if proton {
         let data = if prefix.ends_with("pfx") {
             prefix.parent().unwrap()
         } else {
@@ -313,10 +424,28 @@ fn resolve(paths: &Paths, id: &str) -> Result<Launch> {
         }
         game.push("run".into());
     }
-    s.env
-        .insert("WINEPREFIX".into(), prefix.display().to_string());
+    if !proton {
+        s.env
+            .insert("WINEPREFIX".into(), prefix.display().to_string());
+    }
     game.push(exe.clone().into_os_string());
     let mut p = cli_wrap::plan(meta, &s, game, paths, &env::vars_os().collect())?;
+    if p.loader.is_none() {
+        let mut mounts = Vec::new();
+        if let Some(old) = s.env.get("STEAM_COMPAT_MOUNTS") {
+            mounts.extend(env::split_paths(old));
+        }
+        mounts.extend(
+            [p.prefix.parent(), runner.parent(), exe.parent()]
+                .into_iter()
+                .flatten()
+                .filter(|p| p.is_absolute())
+                .map(Path::to_owned),
+        );
+        p.env
+            .insert("STEAM_COMPAT_MOUNTS".into(), env::join_paths(mounts)?);
+    }
+    enhance_direct(&mut p, &s, system_tools());
     p.game_dir = exe.parent().map(Path::to_path_buf);
     Ok(Launch::Direct(Box::new((s, p))))
 }
@@ -361,7 +490,7 @@ pub fn launch(paths: &Paths, id: &str, app: &tauri::AppHandle) -> Result<i32> {
     match resolve(paths, id)? {
         Launch::Steam(mut cmd) => {
             paths.log(&format!(
-                "Requesting {id} via {cmd:?}. Steam launch options must include the XXMI wrapper."
+                "Requesting {id} via {cmd:?} with the configured Steam wrapper."
             ));
             Ok(code(spawn(&mut cmd, Some(app))?.wait()?))
         }
@@ -393,10 +522,17 @@ pub fn preview(paths: &Paths, id: &str) -> Result<String> {
             .join(" "),
         Launch::Direct(plan) => {
             let (_, p) = *plan;
+            if p.loader.is_none() {
+                return Ok(format!(
+                    "STEAM_COMPAT_DATA_PATH={} {}",
+                    quote(&p.env[OsStr::new("STEAM_COMPAT_DATA_PATH")]),
+                    p.summary
+                ));
+            }
             let loader = p
                 .loader
                 .as_ref()
-                .context("Expected a direct loader command")?
+                .unwrap()
                 .iter()
                 .map(|s| quote(s))
                 .collect::<Vec<_>>()
@@ -408,4 +544,172 @@ pub fn preview(paths: &Paths, id: &str) -> Result<String> {
             )
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::WindowMode;
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn window_flags_and_optional_tools_only_affect_game_command() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let paths = Paths {
+            data: tmp.path().into(),
+            config: tmp.path().join("config.json"),
+        };
+        for (id, mode, flags) in [
+            ("zzmi", WindowMode::Borderless, vec!["-popupwindow"]),
+            (
+                "gimi",
+                WindowMode::Fullscreen,
+                vec!["-screen-fullscreen", "1"],
+            ),
+            (
+                "efmi",
+                WindowMode::Windowed,
+                vec!["-screen-fullscreen", "0"],
+            ),
+            ("wwmi", WindowMode::Windowed, vec!["-windowed"]),
+        ] {
+            let settings = Settings {
+                window_mode: mode,
+                use_gamemode: true,
+                use_mangohud: true,
+                ..Default::default()
+            };
+            let mut p = cli_wrap::plan(
+                importers::get(id)?,
+                &settings,
+                vec!["wine".into(), "game.exe".into()],
+                &paths,
+                &cli_wrap::Env::from([("WINEPREFIX".into(), tmp.path().into())]),
+            )?;
+            let expected: Vec<OsString> = flags.into_iter().map(Into::into).collect();
+            assert!(p.game.ends_with(&expected));
+            assert_eq!(p.env[OsStr::new("MANGOHUD")], "1");
+            enhance_direct(
+                &mut p,
+                &settings,
+                SystemTools {
+                    gamemode: false,
+                    mangohud: true,
+                },
+            );
+            assert_eq!(p.game[0], "wine");
+            enhance_direct(
+                &mut p,
+                &settings,
+                SystemTools {
+                    gamemode: true,
+                    mangohud: true,
+                },
+            );
+            assert_eq!(p.game[0], "gamemoderun");
+            assert_eq!(p.loader.unwrap()[0], "wine");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn steam_launch_selects_native_only_for_an_active_wrapper() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let paths = Paths {
+            data: root.join("data"),
+            config: root.join("config.json"),
+        };
+        let runtime = root.join("lib/steamapps/common/SteamLinuxRuntime_4/_v2-entry-point");
+        let proton = root.join("Proton/proton");
+        let prefix = root.join("steamapps/compatdata/123/pfx");
+        let vdf = root.join("userdata/1/config/localconfig.vdf");
+        for d in [
+            runtime.parent().unwrap(),
+            proton.parent().unwrap(),
+            &prefix,
+            vdf.parent().unwrap(),
+            &paths.data.join("bin"),
+            &paths.importer("efmi")?,
+        ] {
+            fs::create_dir_all(d)?;
+        }
+        fs::write(
+            root.join("steamapps/libraryfolders.vdf"),
+            format!(
+                r#""libraryfolders" {{ "1" {{ "path" "{}/lib" }} }}"#,
+                root.display()
+            ),
+        )?;
+        let meta = importers::get("efmi")?;
+        let i = Install {
+            launcher: Kind::Steam,
+            app_id: Some("123".into()),
+            runner: Some(proton.clone()),
+            exe: Some(root.join("Endfield.exe")),
+            prefix: Some(prefix.clone()),
+            ..Default::default()
+        };
+        let plan = |s| plan_install(&paths, meta, s, &i, Some(root));
+        fs::write(
+            &vdf,
+            r#""UserLocalConfigStore" { "Software" { "Valve" { "Steam" { "apps" { "123" { "LaunchOptions" "'xxmi' --wrap efmi -- %command%" } } } } } }"#,
+        )?;
+        let Launch::Steam(cmd) = plan(Settings::default())? else {
+            panic!("missing Steam handoff")
+        };
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["-applaunch", "123"]);
+        assert!(matches!(
+            plan(Settings {
+                direct_launch: true,
+                ..Default::default()
+            })?,
+            Launch::Direct(_)
+        ));
+        fs::remove_file(&vdf)?;
+        fs::write(&runtime, "#!/bin/sh\nshift 2\nexec \"$@\"\n")?;
+        fs::write(
+            &proton,
+            r#"#!/bin/sh
+case "$2" in
+    *3dmloader.exe) echo "$SteamAppId" > "$TEST_DIR/loader"; exec sleep 10 ;;
+    *) test -f pre && test -f loader && echo "$SteamGameId" > game || exit 88 ;;
+esac
+"#,
+        )?;
+        for script in [&runtime, &proton] {
+            fs::set_permissions(script, fs::Permissions::from_mode(0o755))?;
+        }
+        for file in [
+            "bin/3dmloader.exe",
+            "importers/efmi/d3dx.ini",
+            "importers/efmi/d3d11.dll",
+        ] {
+            fs::write(paths.data.join(file), "")?;
+        }
+        let mut settings = Settings {
+            pre_launch: Some("touch pre".into()),
+            post_load: Some("touch post".into()),
+            ..Default::default()
+        };
+        settings
+            .env
+            .insert("TEST_DIR".into(), root.display().to_string());
+        let Launch::Direct(planned) = plan(settings)? else {
+            panic!("clean Steam must launch directly")
+        };
+        let (s, p) = *planned;
+        assert!(p.loader.is_none());
+        assert_eq!(p.game[0], runtime);
+        assert_eq!(
+            p.env[OsStr::new("STEAM_COMPAT_DATA_PATH")],
+            prefix.parent().unwrap()
+        );
+        assert_eq!(execute(&paths, meta, &s, p, None)?, 0);
+        assert_eq!(fs::read_to_string(root.join("game"))?, "123\n");
+        assert_eq!(fs::read_to_string(root.join("loader"))?, "123\n");
+        assert!(root.join("post").is_file());
+        assert!(!vdf.exists());
+        Ok(())
+    }
 }

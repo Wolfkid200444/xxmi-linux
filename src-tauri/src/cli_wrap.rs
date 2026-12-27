@@ -1,5 +1,5 @@
 use crate::{
-    config::{Paths, Settings},
+    config::{Paths, Settings, WindowMode},
     importers::{self, Importer, Mode},
     injector, launchers,
 };
@@ -33,6 +33,7 @@ pub struct Plan {
     pub loader_env: Env,
     pub prefix: PathBuf,
     pub game_dir: Option<PathBuf>,
+    pub exe_dir: Option<PathBuf>,
 }
 pub fn basename(arg: &OsStr) -> &str {
     Path::new(arg)
@@ -71,7 +72,8 @@ xxmi_log=$2
 xxmi_mode=$3
 xxmi_loader=$4
 xxmi_id=$5
-shift 5
+xxmi_post=$6
+shift 6
 # Give Proton and its Wine children a private process group when available.
 loader_group=
 if command -v setsid >/dev/null 2>&1; then loader_group=setsid; fi
@@ -108,7 +110,14 @@ if ! kill -0 "$loader_pid" 2>/dev/null; then
     # Proton can exit before its Wine children. Keep the group cleanup armed.
     [ -n "$loader_group" ] || trap - EXIT
 fi
-"$@"
+if [ -n "$xxmi_post" ]; then
+    "$@" <&0 &
+    game_pid=$!
+    /bin/sh -c "$xxmi_post" || printf 'Post-load hook failed with status %s\n' "$?" >>"$xxmi_log"
+    wait "$game_pid"
+else
+    "$@"
+fi
 exit "$?"
 "#;
 
@@ -139,6 +148,15 @@ pub fn plan(
         .collect();
     let (pos, end) =
         runner(&game).context("No Wine, Proton or umu-run runner in the wrapped command")?;
+    let exe_dir = game
+        .get(end)
+        .map(Path::new)
+        .filter(|exe| exe.is_absolute())
+        .and_then(Path::parent)
+        .map(Path::to_owned);
+    if settings.use_mangohud {
+        env.insert("MANGOHUD".into(), "1".into());
+    }
     // Keep Steam's reaper, container entry point and environment assignments intact.
     for arg in &game[..pos] {
         if let Some((key, value)) = arg.to_str().and_then(|s| s.split_once('=')) {
@@ -236,6 +254,16 @@ pub fn plan(
             }
         }
     }
+    let window_args: &[&str] = match (settings.window_mode, meta.id) {
+        (WindowMode::Default, _) => &[],
+        (WindowMode::Borderless, "wwmi") => &["-windowed", "-borderless"],
+        (WindowMode::Fullscreen, "wwmi") => &["-fullscreen"],
+        (WindowMode::Windowed, "wwmi") => &["-windowed"],
+        (WindowMode::Borderless, _) => &["-popupwindow"],
+        (WindowMode::Fullscreen, _) => &["-screen-fullscreen", "1"],
+        (WindowMode::Windowed, _) => &["-screen-fullscreen", "0"],
+    };
+    game.extend(window_args.iter().map(OsString::from));
     // Proton's waitforexitandrun waits for wineserver to shut down, which
     // would block on the loader. Leave the Steam runtime's --verb intact.
     if steam && game[pos + 1] == "waitforexitandrun" {
@@ -266,6 +294,7 @@ pub fn plan(
                 mode.into(),
                 loader,
                 meta.id.into(),
+                settings.post_load.as_deref().unwrap_or_default().into(),
             ],
         );
         None
@@ -286,6 +315,7 @@ pub fn plan(
         loader_env,
         prefix,
         game_dir: None,
+        exe_dir,
     })
 }
 pub fn wrap_command(id: &str) -> Result<String> {

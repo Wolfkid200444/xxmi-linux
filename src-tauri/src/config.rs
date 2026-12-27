@@ -12,6 +12,25 @@ use std::{
     time::SystemTime,
 };
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum OnLaunch {
+    #[default]
+    Keep,
+    Minimize,
+    Close,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowMode {
+    #[default]
+    Default,
+    Borderless,
+    Fullscreen,
+    Windowed,
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -19,6 +38,18 @@ pub struct Settings {
     pub dx11: bool,
     pub hunting: u8,
     pub show_warnings: bool,
+    pub mute_warnings: bool,
+    pub enforce_rendering: bool,
+    pub dump_shaders: bool,
+    pub overwrite_ini: bool,
+    pub init_delay: u32,
+    pub configure_game: bool,
+    pub unlock_fps: bool,
+    pub window_mode: WindowMode,
+    pub use_gamemode: bool,
+    pub use_mangohud: bool,
+    pub pre_launch: Option<String>,
+    pub post_load: Option<String>,
     pub cache_shaders: bool,
     pub mods_dir: Option<PathBuf>,
     pub prefix: Option<PathBuf>,
@@ -35,6 +66,18 @@ impl Default for Settings {
             dx11: true,
             hunting: 0,
             show_warnings: false,
+            mute_warnings: true,
+            enforce_rendering: true,
+            dump_shaders: false,
+            overwrite_ini: true,
+            init_delay: 0,
+            configure_game: true,
+            unlock_fps: false,
+            window_mode: WindowMode::Default,
+            use_gamemode: false,
+            use_mangohud: false,
+            pre_launch: None,
+            post_load: None,
             cache_shaders: true,
             mods_dir: None,
             prefix: None,
@@ -48,6 +91,10 @@ impl Default for Settings {
 }
 impl Settings {
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.init_delay <= 60_000,
+            "Initialization delay must be at most 60000 ms"
+        );
         ensure!(self.hunting <= 2, "Hunting must be 0, 1 or 2");
         if let Some(path) = &self.mods_dir {
             ensure!(
@@ -65,9 +112,12 @@ impl Settings {
     }
 }
 type Versions = BTreeMap<String, String>;
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
+    pub hidden_importers: Vec<String>,
+    pub check_updates_on_startup: bool,
+    pub on_launch: OnLaunch,
     pub last_view: Option<String>,
     pub data_dir: Option<PathBuf>,
     pub settings: BTreeMap<String, Settings>,
@@ -77,6 +127,22 @@ pub struct Config {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     versions_by_dir: BTreeMap<PathBuf, Versions>,
 }
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            hidden_importers: vec![],
+            check_updates_on_startup: true,
+            on_launch: OnLaunch::Keep,
+            last_view: None,
+            data_dir: None,
+            settings: BTreeMap::new(),
+            bindings: BTreeMap::new(),
+            versions: BTreeMap::new(),
+            versions_by_dir: BTreeMap::new(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Paths {
     pub config: PathBuf,
@@ -235,6 +301,19 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_settings_get_defaults() -> Result<()> {
+        let c: Config = serde_json::from_str(r#"{"settings":{"wwmi":{"hunting":2}}}"#)?;
+        assert!(c.check_updates_on_startup && c.hidden_importers.is_empty());
+        assert_eq!(c.on_launch, OnLaunch::Keep);
+        let mut s = c.settings["wwmi"].clone();
+        assert!(s.mute_warnings && s.enforce_rendering && s.overwrite_ini && s.configure_game);
+        assert_eq!(s.window_mode, WindowMode::Default);
+        assert_eq!(s.hunting, 2);
+        s.init_delay = 60_001;
+        assert!(s.validate().is_err());
+        Ok(())
+    }
     #[test]
     fn last_view_survives_other_updates_and_rejects_unknown_importers() -> Result<()> {
         let tmp = tempfile::tempdir()?;

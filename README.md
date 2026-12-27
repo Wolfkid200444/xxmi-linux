@@ -21,7 +21,7 @@ Make the AppImage executable, keep it at a stable path and open it. The examples
 
 1. Choose an importer and click **Install**. Missing shared packages install automatically. Use **Packages → Check Updates** to compare installed versions with the latest GitHub releases.
 2. Click **Select Launcher** and choose a detected installation. **Show all detected installs** includes unmatched games. **+ Custom Prefix** takes absolute paths to an existing prefix, Wine or Proton runner and game executable.
-3. Check the command preview in **Settings → Wrapper**. Set missing paths in **Settings → Advanced**. Steam uses its own launch options by default. For other launchers, the desktop launch button runs the selected runner directly. To keep your launcher's original environment, use the wrapper instructions below.
+3. Check the command preview in **Settings → Wrapper**. Set missing paths in **Settings → Advanced**. For a Steam game, **Start** uses the selected runner directly while Steam is unmodified. Once the XXMI wrapper is installed, **Start** uses Steam unless you enable **Direct Launch**. Other launchers use the selected runner directly.
 4. Put each mod in a separate folder under **Mods → Open Mods Folder**, then refresh. Switching a mod off adds `DISABLED_` to its directory name. Switching it back on removes the prefix.
 
 Automatic discovery supports Steam, An Anime Game Launcher (AAGL), The Honkers Railway Launcher (THRL), Honkers, Sleepy, Wavey, Lutris, Heroic, Bottles and Faugus. Custom Wine and Proton prefixes are bound manually. Flatpak launchers need access to the wrapper, game, runtime and data paths.
@@ -40,7 +40,7 @@ WINEPREFIX="$HOME/Games/prefix" xxmi-linux --wrap gimi -- wine64 "/games/Genshin
 STEAM_COMPAT_DATA_PATH="/games/steamapps/compatdata/3513350" xxmi-linux --wrap wwmi --mode inject -- "/path/to/proton" run "/games/Client-Win64-Shipping.exe"
 ```
 
-**Steam** — In the game's **Properties → General → Launch Options**, paste the result of **Wrapper**. Leave `%command%` intact.
+**Steam** — Leave Steam untouched to play unmodded from Steam and modded from XXMI. To mod both, exit Steam and choose **Settings → Wrapper → Write to Steam Launch Options**. XXMI preserves your arguments and backs up the active profile's `localconfig.vdf` to `localconfig.vdf.xxmi.bak`. **Remove from Steam** removes the wrapper. For manual setup, paste the copied wrapper into **Properties → General → Launch Options** with `%command%` intact.
 
 ```text
 xxmi-linux --wrap wwmi -- %command%
@@ -56,6 +56,10 @@ Only Steam uses the literal `%command%` placeholder in these examples. The four 
 
 ## Settings and diagnostics
 
+Use the eye on a Home tile to hide a game from Home and the top bar. **Show hidden** lets you restore it. **Settings → General / Launcher** also controls visible games, startup checks for launcher and package updates, and whether XXMI stays open, minimizes or closes on launch. Set the game's window mode and enable GameMode or MangoHud for direct launches there.
+
+The importer tab controls shader and injection settings. **Auto-Configure Game** applies the WWMI level-of-detail fix or ZZMI high character quality. WWMI also has an optional 120 FPS unlock. **Advanced → Launch Hooks** accepts pre-launch and post-load shell commands.
+
 Settings are saved in `$XDG_CONFIG_HOME/xxmi-linux/config.json` (default `~/.config/xxmi-linux/config.json`). Environment overrides are stored in plain text. Enter each launch argument in its own field to preserve spaces.
 
 Use **Settings → General / Launcher → Data Directory** to change where XXMI stores packages, the shared runtime and `xxmi.log`. **Apply** leaves existing files in place. **Reset** restores `$XDG_DATA_HOME/xxmi-linux` (default `~/.local/share/xxmi-linux`). An absolute `XXMI_DATA_DIR` overrides the saved preference for any launcher or wrapper process that inherits it.
@@ -64,7 +68,7 @@ To keep mods elsewhere, select the game and use **Mods → Change Folder** or en
 
 The **Live Logs** overlay shows the resolved loader or Steam command, recent history and output from direct desktop launches. Both desktop launches and external wrappers append loader output to `xxmi.log`. Wrapped games keep their own stdout and stderr. A successful Steam handoff reports the Steam command's exit status. **Clear** removes saved log history and clears the current output view.
 
-Use Ctrl+0 for Home, Ctrl+1 through Ctrl+6 to switch games, Ctrl+M for mods, Ctrl+, for settings, Ctrl+R to reload state and mods, Ctrl+F to search mods, Ctrl+L to toggle logs and Escape to dismiss a dialog.
+Use Ctrl+0 for Home, Ctrl+1 through Ctrl+6 to switch visible games in top bar order, Ctrl+M for mods, Ctrl+, for settings, Ctrl+R to reload state and mods, Ctrl+F to search mods, Ctrl+L to toggle logs and Escape to dismiss a dialog.
 
 ## Build the AppImage
 

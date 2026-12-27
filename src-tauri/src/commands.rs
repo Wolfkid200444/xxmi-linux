@@ -1,10 +1,14 @@
 use crate::{
     cli_wrap,
-    config::{Paths, Settings},
+    config::{OnLaunch, Paths, Settings},
     d3dx_ini,
     importers::{self, Importer},
     injector,
-    launchers::{self, Install, Scan},
+    launchers::{
+        self,
+        steam_options::{self, SteamLaunchStatus},
+        Install, Scan,
+    },
     mods, packages,
 };
 use anyhow::{bail, Context, Result};
@@ -31,6 +35,10 @@ async fn blocking<T: Send + 'static>(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppState {
+    hidden_importers: Vec<String>,
+    check_updates_on_startup: bool,
+    on_launch: OnLaunch,
+    system_tools: injector::SystemTools,
     last_view: Option<String>,
     data_dir: PathBuf,
     default_data_dir: PathBuf,
@@ -65,6 +73,10 @@ pub fn get_app_state() -> Reply<AppState> {
             .collect();
         Ok(AppState {
             versions: p.versions(&config)?,
+            hidden_importers: config.hidden_importers,
+            check_updates_on_startup: config.check_updates_on_startup,
+            on_launch: config.on_launch,
+            system_tools: injector::system_tools(),
             last_view: config.last_view,
             data_dir: p.data.clone(),
             default_data_dir: Paths::default_data_dir()?,
@@ -80,6 +92,50 @@ pub fn get_app_state() -> Reply<AppState> {
                 .collect(),
         })
     })
+}
+#[tauri::command]
+pub fn save_app_preferences(
+    hidden_importers: Vec<String>,
+    check_updates_on_startup: bool,
+    on_launch: OnLaunch,
+) -> Reply<AppState> {
+    call(|p| {
+        for id in &hidden_importers {
+            importers::get(id)?;
+        }
+        p.update(|c| {
+            c.hidden_importers = hidden_importers;
+            c.check_updates_on_startup = check_updates_on_startup;
+            c.on_launch = on_launch;
+        })
+    })?;
+    get_app_state()
+}
+#[tauri::command]
+pub async fn check_app_update() -> Reply<Option<packages::AppUpdate>> {
+    blocking(|_| packages::check_app_update()).await
+}
+#[tauri::command]
+pub async fn get_steam_launch_status(id: String) -> Reply<SteamLaunchStatus> {
+    blocking(move |p| {
+        importers::get(&id)?;
+        let c = p.load()?;
+        let install = c
+            .bindings
+            .get(&id)
+            .context("Bind a Steam installation first")?;
+        let app_id = steam_options::bound_app(install)?;
+        Ok(steam_options::get_steam_launch_status(app_id, &id))
+    })
+    .await
+}
+#[tauri::command]
+pub async fn apply_steam_launch_options(id: String) -> Reply<SteamLaunchStatus> {
+    blocking(move |_| steam_options::apply_steam_launch_options(&id)).await
+}
+#[tauri::command]
+pub async fn remove_steam_launch_options(id: String) -> Reply<SteamLaunchStatus> {
+    blocking(move |_| steam_options::remove_steam_launch_options(&id)).await
 }
 #[tauri::command]
 pub fn set_last_view(view: String) -> Reply<()> {
@@ -138,7 +194,7 @@ pub fn save_importer_settings(id: String, settings: Settings) -> Reply<()> {
         settings.validate()?;
         mods::sync_mods_link(&dir, settings.mods_dir.as_deref())?;
         if dir.join("d3dx.ini").is_file() {
-            d3dx_ini::apply(&dir, &settings)?
+            d3dx_ini::apply(&dir, &id, &settings)?
         }
         p.update(|c| {
             c.settings.insert(id, settings);

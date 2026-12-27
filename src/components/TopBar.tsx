@@ -1,9 +1,17 @@
-import { Gamepad2, Package, Settings, Terminal } from "lucide-react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import {
+  ArrowUpRight,
+  Gamepad2,
+  Package,
+  Settings,
+  Terminal,
+} from "lucide-react";
 import { useApp } from "../store";
 import { version } from "../../package.json";
 
 export default function TopBar() {
   const a = useApp();
+  const { appUpdate } = a;
   return (
     <header className="relative z-20 h-12 shrink-0 px-4 bg-black/50 backdrop-blur-[6px] border-b border-white/[0.07] between">
       <nav aria-label="Games" className="row min-w-0">
@@ -15,8 +23,10 @@ export default function TopBar() {
         >
           XXMI
         </button>
-        <span className="h-5 w-px bg-white/15 mx-0.5" />
-        {a.state.importers.map(({ id, name }) => {
+        {a.visibleImporters.length > 0 && (
+          <span className="h-5 w-px bg-white/15 mx-0.5" />
+        )}
+        {a.visibleImporters.map(({ id, name }) => {
           const selected = !a.home && id === a.id;
           const status = a.status(id);
           const label =
@@ -65,9 +75,19 @@ export default function TopBar() {
         </button>
       )}
       <div className="row gap-1.5 shrink-0">
-        <span className="font-mono text-[11px] text-white/45 mr-1.5 hidden min-[1040px]:inline">
-          v{version}
-        </span>
+        {appUpdate ? (
+          <button
+            className="h-7 px-2.5 rounded-full bg-gold/15 hover:bg-gold/25 border border-gold/50 text-gold font-mono text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            title="Open the latest XXMI Linux release"
+            onClick={() => openUrl(appUpdate.url).catch(a.fail)}
+          >
+            <ArrowUpRight className="size-3" />v{appUpdate.version} available
+          </button>
+        ) : (
+          <span className="font-mono text-[11px] text-white/45 mr-1.5 hidden min-[1040px]:inline">
+            v{version}
+          </span>
+        )}
         <button
           className="utility"
           title="Packages / Updates"

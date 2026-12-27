@@ -6,13 +6,17 @@ import {
   useRef,
   useState,
 } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   backend,
+  type AppPreferences,
   type AppState,
+  type AppUpdate,
   type ImporterId,
   type Install,
   type Launcher,
   type ModList,
+  type OnLaunch,
   type PackageId,
   type Progress,
   type Scan,
@@ -65,30 +69,42 @@ export const packageName = (id: PackageId) =>
 export const version = (v?: string | null) => v?.replace(/^(?=\d)/, "v") ?? "—";
 export type Overlay = "settings" | "mods" | "launchers" | "packages" | "logs";
 export type SettingsTab = "general" | "importer" | "wrapper" | "advanced";
-export type Draft = Omit<Settings, "env"> & {
+export type Draft = Omit<Required<Settings>, "env"> & {
   variables: [string, string][];
   override: boolean;
 };
-export function makeDraft({ env, ...s }: Settings): Draft {
+export function makeDraft({ env, ...s }: Required<Settings>): Draft {
   return {
     ...s,
     variables: Object.entries(env),
     override: !!(s.prefix || s.runner || s.exe),
   };
 }
-export const defaults: Settings = {
-  hunting: 0,
-  cacheShaders: true,
-  modsDir: null,
-  showWarnings: true,
+export const defaults: Required<Settings> = {
   mode: "auto",
   dx11: true,
-  extraArgs: [],
-  env: {},
+  hunting: 0,
+  showWarnings: false,
+  muteWarnings: true,
+  enforceRendering: true,
+  dumpShaders: false,
+  overwriteIni: true,
+  initDelay: 0,
+  configureGame: true,
+  unlockFps: false,
+  windowMode: "default",
+  useGamemode: false,
+  useMangohud: false,
+  preLaunch: null,
+  postLoad: null,
+  cacheShaders: true,
+  modsDir: null,
   prefix: null,
   runner: null,
   exe: null,
   directLaunch: false,
+  extraArgs: [],
+  env: {},
 };
 export type Notice = { text: string; error: boolean };
 function readPreference(key: string) {
@@ -102,8 +118,12 @@ function initialView(initial: AppState): View | null {
   for (const view of [initial.lastView, readPreference("lastView")]) {
     if (view === "home") return view;
     const importer = initial.importers.find((i) => i.id === view);
-    if (importer) return importer.id;
+    if (importer)
+      return initial.hiddenImporters.includes(importer.id)
+        ? "home"
+        : importer.id;
   }
+  if (initial.hiddenImporters.includes("gimi")) return "home";
   return initial.bindings.gimi ? "gimi" : null;
 }
 
@@ -139,6 +159,7 @@ export function useController(initial: AppState) {
   const [scanning, setScanning] = useState(false);
   const [scanned, setScanned] = useState("");
   const [updates, setUpdates] = useState<Update[]>([]);
+  const [appUpdate, setAppUpdate] = useState<AppUpdate | null>(null);
   const [checking, setChecking] = useState(false);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [installing, setInstalling] = useState<PackageId | null>(null);
@@ -152,6 +173,7 @@ export function useController(initial: AppState) {
   const [launching, setLaunching] = useState<ImporterId | null>(null);
   const [stopping, setStopping] = useState<ImporterId | null>(null);
   const stopped = useRef(new Set<ImporterId>());
+  const launchActions = useRef(new Map<ImporterId, OnLaunch>());
   const runningSeq = useRef(0);
   const running = runningIds.length > 0 || !!launching || !!stopping;
   const [exit, setExit] = useState<string>("Idle");
@@ -162,6 +184,9 @@ export function useController(initial: AppState) {
   const modSeq = useRef(0);
   const scanSeq = useRef(0);
 
+  const visibleImporters = state.importers.filter(
+    (i) => !state.hiddenImporters.includes(i.id),
+  );
   const meta = state.importers.find((i) => i.id === id) ?? state.importers[0];
   const code = id.toUpperCase();
   const bound = state.bindings[id];
@@ -185,14 +210,17 @@ export function useController(initial: AppState) {
         state.installed[key] &&
         state.versions[key] !== u.latest,
     );
-  const missingRuntime: PackageId[] = [];
-  if (!state.installed["3dmloader"]) missingRuntime.push("3dmloader");
-  if (!state.installed["xxmi-libs"]) missingRuntime.push("xxmi-libs");
+  const runtime: PackageId[] = ["3dmloader", "xxmi-libs"];
+  const missingRuntime = runtime.filter((key) => !state.installed[key]);
+  const runtimeUpdates = runtime.filter(available);
+  const activeUpdates = available(id)
+    ? [...runtimeUpdates, id]
+    : runtimeUpdates;
   const dxWarn = !!meta.dx11Args.length && !saved.dx11;
   function status(key: ImporterId) {
     if (runningIds.includes(key)) return "Running";
     if (!state.installed[key]) return "Install";
-    if (available(key)) return "Update";
+    if (available(key) || runtimeUpdates.length) return "Update";
     if (!state.bindings[key]) return "Unbound";
     return state.prefixReady[key] && !missingRuntime.length ? "Ready" : "Bound";
   }
@@ -211,11 +239,24 @@ export function useController(initial: AppState) {
     }
   }, [notice]);
 
+  // Direct launches resolve on exit. Consume the requested action once the
+  // game appears, or on a successful handoff if Steam returns first.
+  const onStarted = useCallback(
+    (key: ImporterId) => {
+      const action = launchActions.current.get(key);
+      if (!action) return;
+      launchActions.current.delete(key);
+      if (action === "minimize") void getCurrentWindow().minimize().catch(fail);
+      if (action === "close") void getCurrentWindow().close().catch(fail);
+    },
+    [fail],
+  );
   const refreshRunning = useCallback(async () => {
     const seq = ++runningSeq.current;
     try {
       const ids = await backend.getRunningImporters();
       if (seq !== runningSeq.current) return;
+      ids.forEach(onStarted);
       setRunningIds((prev) =>
         prev.length === ids.length && prev.every((id, i) => id === ids[i])
           ? prev
@@ -225,7 +266,7 @@ export function useController(initial: AppState) {
     } catch (error) {
       console.warn("Could not refresh running games", error);
     }
-  }, []);
+  }, [onStarted]);
   useEffect(() => {
     void refreshRunning();
     const timer = setInterval(refreshRunning, 1500);
@@ -359,31 +400,43 @@ export function useController(initial: AppState) {
       setBinding(false);
     }
   }
-  async function check() {
-    setChecking(true);
-    try {
-      const result = await backend.checkUpdates();
-      setUpdates(result);
-      const errors = result.filter((u) => u.error);
-      if (errors.length)
-        fail(
-          `Could not check ${errors.map((u) => packageName(u.id)).join(", ")}. See Packages for details.`,
-        );
-      else
-        notify(
-          `Checked ${result.length} ${result.length === 1 ? "package" : "packages"} for updates`,
-        );
-    } catch (e) {
-      fail(e);
-    } finally {
-      setChecking(false);
-    }
-  }
-  async function install(pkg: PackageId, repairAll = false) {
+  const checkPackages = useCallback(
+    async (silent: boolean) => {
+      setChecking(true);
+      try {
+        const result = await backend.checkUpdates();
+        setUpdates(result);
+        if (silent) return;
+        const errors = result.filter((u) => u.error);
+        if (errors.length)
+          fail(
+            `Could not check ${errors.map((u) => packageName(u.id)).join(", ")}. See Packages for details.`,
+          );
+        else
+          notify(
+            `Checked ${result.length} ${result.length === 1 ? "package" : "packages"} for updates`,
+          );
+      } catch (e) {
+        if (silent) console.warn("Package update check failed", e);
+        else fail(e);
+      } finally {
+        setChecking(false);
+      }
+    },
+    [fail, notify],
+  );
+  const checkedStartup = useRef(false);
+  useEffect(() => {
+    if (checkedStartup.current || !initial.checkUpdatesOnStartup) return;
+    checkedStartup.current = true;
+    void checkPackages(true);
+    // Rust returns null unless the release is newer than this build.
+    void backend.checkAppUpdate().then(setAppUpdate, console.warn);
+  }, [initial.checkUpdatesOnStartup, checkPackages]);
+  async function install(...targets: PackageId[]) {
     setProgress(null);
-    setInstalling(pkg);
     try {
-      for (const target of repairAll ? missingRuntime : [pkg]) {
+      for (const target of targets) {
         setInstalling(target);
         const tag = await backend.installOrUpdatePackage(target);
         notify(`${packageName(target)} ${tag} installed`);
@@ -398,6 +451,7 @@ export function useController(initial: AppState) {
   }
   async function launch() {
     stopped.current.delete(id);
+    launchActions.current.set(id, state.onLaunch);
     setLaunching(id);
     setExit("Idle");
     try {
@@ -405,18 +459,21 @@ export function useController(initial: AppState) {
       void refreshRunning();
       const result = await request;
       if (stopped.current.has(id)) return;
+      if (result === 0) onStarted(id);
       setExit("Exit " + result);
       if (result !== 0) fail(`${code} exited with status ${result}`);
     } catch (e) {
       setExit("Error");
       fail(e);
     } finally {
+      launchActions.current.delete(id);
       await refreshRunning();
       setLaunching((prev) => (prev === id ? null : prev));
     }
   }
   async function stop() {
     stopped.current.add(id);
+    launchActions.current.delete(id);
     setStopping(id);
     try {
       await backend.stopImporter(id);
@@ -431,6 +488,34 @@ export function useController(initial: AppState) {
   }
   function edit(next?: Draft) {
     setDrafts((old) => ({ ...old, [id]: next }));
+  }
+  async function savePreferences(changes: Partial<AppPreferences>) {
+    const { hiddenImporters, checkUpdatesOnStartup, onLaunch } = {
+      ...state,
+      ...changes,
+    };
+    setSaving(true);
+    try {
+      const next = await backend.saveAppPreferences(
+        hiddenImporters,
+        checkUpdatesOnStartup,
+        onLaunch,
+      );
+      ++refreshSeq.current;
+      setState(next);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setSaving(false);
+    }
+  }
+  function toggleVisibility(key: ImporterId) {
+    const hidden = state.hiddenImporters;
+    return savePreferences({
+      hiddenImporters: hidden.includes(key)
+        ? hidden.filter((i) => i !== key)
+        : [...hidden, key],
+    });
   }
   async function setDataDir(path: string | null) {
     setSaving(true);
@@ -476,6 +561,14 @@ export function useController(initial: AppState) {
     if (!dxOnly) {
       settings.modsDir = settings.modsDir?.trim() || null;
       if (
+        !Number.isInteger(settings.initDelay) ||
+        settings.initDelay < 0 ||
+        settings.initDelay > 60000
+      )
+        return fail(
+          "Use a whole number from 0 to 60,000 ms for Injection Delay.",
+        );
+      if (
         variables.some(([k]) => !k.trim() || k.includes("=")) ||
         Object.keys(settings.env).length !== variables.length
       )
@@ -513,6 +606,9 @@ export function useController(initial: AppState) {
   }
   return {
     state,
+    visibleImporters,
+    savePreferences,
+    toggleVisibility,
     id,
     home: home ?? true,
     select,
@@ -532,9 +628,11 @@ export function useController(initial: AppState) {
     rescan,
     detected,
     custom,
-    check,
+    check: () => checkPackages(false),
     checking,
     updates,
+    activeUpdates,
+    appUpdate,
     available,
     install,
     installing,

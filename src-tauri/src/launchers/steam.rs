@@ -19,7 +19,7 @@ fn parse(text: &str) -> Option<Value> {
             .value,
     ))
 }
-fn vdf(file: &Path) -> Value {
+pub(super) fn vdf(file: &Path) -> Value {
     fs::read_to_string(file)
         .ok()
         .and_then(|s| parse(&s))
@@ -150,6 +150,18 @@ fn mapping(v: &Value) -> Option<&Value> {
     v.get("compattoolmapping")
         .or_else(|| v.as_object()?.values().find_map(mapping))
 }
+// Proton records paths under the chosen tool in compatdata/config_info.
+// Match only installed runners from this Steam installation.
+fn previous_proton(prefix: &Path, tools: &HashMap<String, PathBuf>) -> Option<PathBuf> {
+    let info = fs::read_to_string(prefix.parent()?.join("config_info")).ok()?;
+    info.lines().find_map(|line| {
+        let path = Path::new(line);
+        tools
+            .values()
+            .find(|tool| tool.parent().is_some_and(|dir| path.starts_with(dir)))
+            .cloned()
+    })
+}
 fn scan_root(root: &Path, flatpak: bool, s: &mut Scan) {
     s.launcher(Kind::Steam, root, flatpak);
     let libs = libraries(root);
@@ -195,17 +207,6 @@ fn scan_root(root: &Path, flatpak: bool, s: &mut Scan) {
         if !seen.insert(id.clone()) {
             continue;
         }
-        let tool = map[id]["name"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .or_else(|| map["0"]["name"].as_str());
-        game.runner = tool
-            .and_then(|n| tools.get(&n.to_ascii_lowercase()).cloned())
-            .or_else(|| {
-                (tools.values().all(|v| Some(v) == tools.values().next()))
-                    .then(|| tools.values().next().cloned())
-                    .flatten()
-            });
         if !game.prefix.as_ref().is_some_and(|p| p.is_dir()) {
             game.prefix = libs
                 .iter()
@@ -213,11 +214,24 @@ fn scan_root(root: &Path, flatpak: bool, s: &mut Scan) {
                 .find(|p| p.is_dir())
                 .or(game.prefix);
         }
+        let tool = map[id]["name"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .or_else(|| map["0"]["name"].as_str());
+        game.runner = tool
+            .and_then(|n| tools.get(&n.to_ascii_lowercase()).cloned())
+            .or_else(|| previous_proton(game.prefix.as_deref()?, &tools))
+            .or_else(|| {
+                (tools.values().all(|v| Some(v) == tools.values().next()))
+                    .then(|| tools.values().next().cloned())
+                    .flatten()
+            });
         game.uri = Some(format!("steam://rungameid/{id}"));
         s.push(Kind::Steam, root, flatpak, game)
     }
 }
-pub(super) fn scan(r: &Roots, s: &mut Scan) {
+pub(super) fn roots(r: &Roots) -> Vec<(PathBuf, bool)> {
+    let mut roots = vec![];
     let app = r.apps.join("com.valvesoftware.Steam");
     let mut seen = HashSet::new();
     for (path, flatpak) in [
@@ -230,11 +244,36 @@ pub(super) fn scan(r: &Roots, s: &mut Scan) {
     ] {
         if let Ok(root) = path.canonicalize() {
             if seen.insert(root.clone()) {
-                scan_root(&root, flatpak, s)
+                roots.push((root, flatpak))
             }
         }
     }
+    roots
 }
+pub(super) fn scan(r: &Roots, s: &mut Scan) {
+    for (root, flatpak) in roots(r) {
+        scan_root(&root, flatpak, s);
+    }
+}
+pub fn bound_root(i: &Install) -> Option<PathBuf> {
+    let candidates = roots(&super::roots().ok()?);
+    let mut matching = candidates
+        .iter()
+        .filter(|(_, flatpak)| *flatpak == i.flatpak);
+    let root = matching
+        .clone()
+        .find(|(root, _)| i.id.starts_with(&format!("Steam:{}:", root.display())))
+        .or_else(|| matching.next())?;
+    Some(root.0.clone())
+}
+
+pub fn runtime(root: &Path) -> Option<PathBuf> {
+    libraries(root)
+        .into_iter()
+        .map(|lib| lib.join("steamapps/common/SteamLinuxRuntime_4/_v2-entry-point"))
+        .find(|p| p.is_file())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,6 +313,22 @@ mod tests {
         assert_eq!(i.importer_id.as_deref(), Some("wwmi"));
         assert!(i.prefix.as_ref().unwrap().is_dir());
         assert!(i.runner.as_ref().unwrap().ends_with("GE/proton"));
+        fs::remove_file(root.join("config/config.vdf")).unwrap();
+        fs::write(
+            root.join("lib/steamapps/compatdata/3513350/config_info"),
+            format!(
+                "1.0\n{}/compatibilitytools.d/Other/files/bin/wine\n",
+                root.display()
+            ),
+        )
+        .unwrap();
+        let mut s = Scan::default();
+        scan_root(root, false, &mut s);
+        assert!(s.installs[0]
+            .runner
+            .as_ref()
+            .unwrap()
+            .ends_with("Other/proton"));
     }
     #[test]
     fn binary_shortcut() {

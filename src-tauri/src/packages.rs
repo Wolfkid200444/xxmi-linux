@@ -50,6 +50,40 @@ fn client() -> Result<Client> {
         .timeout(Duration::from_secs(90))
         .build()?)
 }
+#[derive(Serialize)]
+pub struct AppUpdate {
+    version: String,
+    url: String,
+}
+
+fn newer_release(tag: &str, current: &str) -> Result<Option<AppUpdate>> {
+    let version = semver::Version::parse(tag.strip_prefix('v').unwrap_or(tag))?;
+    let installed = semver::Version::parse(current)?;
+    Ok(version
+        .cmp_precedence(&installed)
+        .is_gt()
+        .then(|| AppUpdate {
+            version: version.to_string(),
+            url: format!("https://github.com/Wolfkid200444/xxmi-linux/releases/tag/{tag}"),
+        }))
+}
+
+pub fn check_app_update() -> Result<Option<AppUpdate>> {
+    #[derive(Deserialize)]
+    struct Latest {
+        tag_name: String,
+    }
+    let response = client()?
+        .get("https://api.github.com/repos/Wolfkid200444/xxmi-linux/releases/latest")
+        .timeout(Duration::from_secs(15))
+        .send()?;
+    if response.status() == StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let release: Latest = response.error_for_status()?.json()?;
+    newer_release(&release.tag_name, env!("CARGO_PKG_VERSION"))
+}
+
 fn release(client: &Client, id: &str) -> Result<(String, Asset)> {
     let (_, repo) = importers::packages()
         .find(|(key, _)| *key == id)
@@ -310,9 +344,12 @@ pub fn install(paths: &Paths, id: &str, emit: impl Fn(Progress)) -> Result<Strin
                 directory(&paths.data.join("importers"))?;
                 let mut files = unpack(&data, false)?;
                 let c = paths.load()?;
+                if !c.settings[id].overwrite_ini && dir.join("d3dx.ini").exists() {
+                    files.retain(|(name, _)| name != Path::new("d3dx.ini"));
+                }
                 for (name, bytes) in &mut files {
-                    if name == Path::new("d3dx.ini") {
-                        *bytes = d3dx_ini::patch(std::str::from_utf8(bytes)?, &c.settings[id])
+                    if c.settings[id].overwrite_ini && name == Path::new("d3dx.ini") {
+                        *bytes = d3dx_ini::patch(std::str::from_utf8(bytes)?, id, &c.settings[id])
                             .into_bytes()
                     }
                 }
@@ -337,6 +374,16 @@ pub fn install(paths: &Paths, id: &str, emit: impl Fn(Progress)) -> Result<Strin
 mod tests {
     use super::*;
     use std::io::Write;
+    #[test]
+    fn app_update_compares_semantic_versions() -> Result<()> {
+        assert!(newer_release("v0.1.2", "0.1.10")?.is_none());
+        assert!(newer_release("v0.1.3+build", "0.1.3")?.is_none());
+        assert!(newer_release("0.1.3-rc.1", "0.1.3")?.is_none());
+        let update = newer_release("v0.1.10", "0.1.3")?.unwrap();
+        assert_eq!(update.version, "0.1.10");
+        assert!(update.url.ends_with("/tag/v0.1.10"));
+        Ok(())
+    }
     fn archive(name: &str) -> Vec<u8> {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         for path in ["d3dx.ini", name] {

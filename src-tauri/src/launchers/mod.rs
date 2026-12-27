@@ -3,7 +3,8 @@ mod bottles;
 mod faugus;
 mod heroic;
 mod lutris;
-mod steam;
+pub mod steam;
+pub mod steam_options;
 
 use crate::importers::{self, IMPORTERS};
 use anyhow::{Context, Result};
@@ -96,17 +97,26 @@ impl Scan {
         }
         if let (None, Some(game), Some(id)) = (&i.exe, &i.game_path, &i.importer_id) {
             if let Ok(meta) = importers::get(id) {
-                let mut candidates = vec![game.join(meta.target)];
-                if id == "wwmi" {
-                    let rel = Path::new("Client/Binaries/Win64").join(meta.target);
-                    candidates
-                        .extend([game.join(&rel), game.join("Wuthering Waves Game").join(rel)]);
-                }
-                i.exe = candidates.into_iter().find(|p| p.is_file());
+                i.exe = game_executable(game, meta);
             }
         }
         self.installs.push(i)
     }
+}
+pub fn game_executable(game: &Path, meta: &importers::Importer) -> Option<PathBuf> {
+    let dirs: &[&str] = match meta.id {
+        "wwmi" => &[
+            "",
+            "Client/Binaries/Win64",
+            "Wuthering Waves Game/Client/Binaries/Win64",
+        ],
+        "efmi" => &["", "EndField Game", "Endfield Game"],
+        "zzmi" => &["", "ZenlessZoneZero Game"],
+        _ => &[""],
+    };
+    dirs.iter()
+        .map(|dir| game.join(dir).join(meta.target))
+        .find(|p| p.is_file())
 }
 fn normalize(s: &str) -> String {
     s.chars()
@@ -172,14 +182,17 @@ impl Roots {
         ]
     }
 }
-pub fn scan() -> Result<Scan> {
+fn roots() -> Result<Roots> {
     let home = dirs::home_dir().context("No home directory")?;
-    let roots = Roots {
+    Ok(Roots {
         apps: home.join(".var/app"),
         config: dirs::config_dir().unwrap_or_else(|| home.join(".config")),
         data: dirs::data_dir().unwrap_or_else(|| home.join(".local/share")),
         home,
-    };
+    })
+}
+pub fn scan() -> Result<Scan> {
+    let roots = roots()?;
     let mut s = Scan::default();
     steam::scan(&roots, &mut s);
     anime_launchers::scan(&roots, &mut s);

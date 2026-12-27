@@ -46,7 +46,40 @@ export interface Scan {
   launchers: { kind: Launcher; root: string; flatpak: boolean }[];
   installs: Install[];
 }
+export type OnLaunch = "keep" | "minimize" | "close";
+export type WindowMode = "default" | "borderless" | "fullscreen" | "windowed";
+export interface AppPreferences {
+  hiddenImporters: ImporterId[];
+  checkUpdatesOnStartup: boolean;
+  onLaunch: OnLaunch;
+}
+export interface SteamLaunchStatus {
+  hasWrapper: boolean;
+  currentOptions: string | null;
+  vdfPaths: string[];
+}
+export interface AppUpdate {
+  version: string;
+  url: string;
+}
+export interface SystemTools {
+  gamemode: boolean;
+  mangohud: boolean;
+}
 export interface Settings {
+  // Legacy drafts can omit these. Rust fills them in when loading or saving.
+  muteWarnings?: boolean;
+  enforceRendering?: boolean;
+  dumpShaders?: boolean;
+  overwriteIni?: boolean;
+  initDelay?: number;
+  configureGame?: boolean;
+  unlockFps?: boolean;
+  windowMode?: WindowMode;
+  useGamemode?: boolean;
+  useMangohud?: boolean;
+  preLaunch?: string | null;
+  postLoad?: string | null;
   mode: Mode;
   dx11: boolean;
   hunting: 0 | 1 | 2;
@@ -60,7 +93,8 @@ export interface Settings {
   extraArgs: string[];
   env: Record<string, string>;
 }
-export interface AppState {
+export interface AppState extends AppPreferences {
+  systemTools: SystemTools;
   lastView: string | null;
   dataDir: string;
   defaultDataDir: string;
@@ -68,7 +102,7 @@ export interface AppState {
   dataDirFromEnv: boolean;
   configPath: string;
   importers: Importer[];
-  settings: Record<ImporterId, Settings>;
+  settings: Record<ImporterId, Required<Settings>>;
   bindings: Partial<Record<ImporterId, Install>>;
   prefixReady: Record<ImporterId, boolean>;
   versions: Partial<Record<PackageId, string>>;
@@ -100,6 +134,23 @@ export interface Progress {
 export type Folder = "mods" | "importer" | "data" | "config" | "bin";
 export const backend = {
   getAppState: () => invoke<AppState>("get_app_state"),
+  saveAppPreferences: (
+    hiddenImporters: ImporterId[],
+    checkUpdatesOnStartup: boolean,
+    onLaunch: OnLaunch,
+  ) =>
+    invoke<AppState>("save_app_preferences", {
+      hiddenImporters,
+      checkUpdatesOnStartup,
+      onLaunch,
+    }),
+  getSteamLaunchStatus: (id: ImporterId) =>
+    invoke<SteamLaunchStatus>("get_steam_launch_status", { id }),
+  applySteamLaunchOptions: (id: ImporterId) =>
+    invoke<SteamLaunchStatus>("apply_steam_launch_options", { id }),
+  removeSteamLaunchOptions: (id: ImporterId) =>
+    invoke<SteamLaunchStatus>("remove_steam_launch_options", { id }),
+  checkAppUpdate: () => invoke<AppUpdate | null>("check_app_update"),
   setLastView: (view: View) => invoke<void>("set_last_view", { view }),
   getRunningImporters: () => invoke<ImporterId[]>("get_running_importers"),
   stopImporter: (id: ImporterId) => invoke<void>("stop_importer", { id }),

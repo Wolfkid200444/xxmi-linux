@@ -54,8 +54,9 @@ function Workspace({ initial }: { initial: AppState }) {
       } else if (k === "f" && overlay === "mods") {
         document.getElementById("mod-search")?.focus();
       } else if (/^[0-6]$/.test(k)) {
-        if (!overlay || navigate(null))
-          select(k === "0" ? "xxmi" : app.state.importers[Number(k) - 1].id);
+        const game =
+          k === "0" ? "xxmi" : app.visibleImporters[Number(k) - 1]?.id;
+        if (game && (!overlay || navigate(null))) select(game);
       } else if (k === "m" || k === "l" || k === ",") {
         const target = k === "m" ? "mods" : k === "l" ? "logs" : "settings";
         if (!e.repeat) navigate(overlay === target ? null : target);

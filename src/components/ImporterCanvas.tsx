@@ -16,7 +16,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { backend } from "../backend";
-import { launchers, runnerName, useApp, version } from "../store";
+import { launchers, packageName, runnerName, useApp, version } from "../store";
 import { version as appVersion } from "../../package.json";
 import { CopyButton } from "./ui";
 
@@ -84,12 +84,12 @@ export default function ImporterCanvas() {
           </button>
         </div>
         <div className="row relative">
-          {a.available(id) && (
+          {a.activeUpdates.length > 0 && (
             <button
-              className="size-[52px] rounded-lg bg-black/65 hover:bg-section border border-gold/70 text-gold grid place-items-center shadow-lg transition-all"
-              title="Update package to latest version"
+              className="size-[52px] rounded-lg bg-gold/15 hover:bg-gold/25 border border-gold text-gold grid place-items-center shadow-[0_0_14px_rgba(240,185,60,0.28)] transition-all"
+              title={`Update ${a.activeUpdates.map(packageName).join(", ")}`}
               disabled={!a.canInstall}
-              onClick={() => a.install(id)}
+              onClick={() => a.install(...a.activeUpdates)}
             >
               <ArrowUpCircle className="size-[22px]" />
             </button>
@@ -145,7 +145,11 @@ function LaunchButton() {
       <button
         className="start"
         disabled={!a.canInstall}
-        onClick={() => a.install(a.id, a.state.installed[a.id])}
+        onClick={() =>
+          a.state.installed[a.id]
+            ? a.install(...a.missingRuntime)
+            : a.install(a.id)
+        }
       >
         <Download />
         Install
@@ -210,7 +214,11 @@ function Tools() {
           <button
             className="tool-item"
             disabled={!a.canInstall}
-            onClick={() => a.install(a.id, !!a.missingRuntime.length)}
+            onClick={() =>
+              a.missingRuntime.length
+                ? a.install(...a.missingRuntime)
+                : a.install(a.id)
+            }
           >
             <Wrench />
             Repair / Install 3dmloader

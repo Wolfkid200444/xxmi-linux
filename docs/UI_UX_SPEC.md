@@ -469,3 +469,76 @@ Keep all existing backend actions (`rescan`, `bind`, `check`, `install`, `launch
   - `Ctrl+L`: Open/toggle Logs overlay.
   - `Ctrl+,`: Open/toggle Settings overlay.
   - `Escape`: Close active ToolBar flyout or Overlay.
+
+---
+
+## 8. Parity Pack Additions
+
+These additions bring full feature parity with official `SpectrumQT/XXMI-Launcher` (plus Linux-native enhancements) while keeping the full-bleed wallpaper canvas completely unobstructed. Every new control lives strictly inside the existing `TopBar`, `HomeCanvas` tiles, or flat dark `#1f2024` / `#24252a` / `#2c2e33` `SettingsOverlay` sections — **never** as floating cards or banners over the artwork.
+
+### 8.1 Top Bar & Home Canvas (`TopBar.tsx`, `HomeCanvas.tsx`, `ImporterCanvas.tsx`)
+
+- **Hide / Show Importers:**
+  - **Home Tile Toggle (`HomeCanvas.tsx`):** Each `GameTileCard` includes a compact top-right eye icon button (`h-6 w-6 rounded-md bg-black/65 hover:bg-black/85 border border-white/15 text-white/75 hover:text-white`, `EyeOff` when visible, `Eye` when hidden) revealed on tile hover (`opacity-0 group-hover:opacity-100 focus:opacity-100`, always visible on hidden tiles). Clicking stops propagation and hides the importer from both the **Top Bar** switcher and the default **Home** grid.
+  - **Show Hidden Toggle (`HomeCanvas.tsx`):** Positioned right-aligned on the `"Select Games To Mod:"` heading row (`flex items-center justify-between mb-4`) — shown only when `hiddenCount > 0`. Styled as a quiet translucent pill (`h-7 px-2.5 rounded-md bg-black/45 hover:bg-black/65 border border-white/15 text-[12px] text-white/70 hover:text-white inline-flex items-center gap-1.5 cursor-pointer`) reading `"Show hidden (N)"` / `"Hide unused (N)"`. When toggled on, hidden tiles render at `opacity-50 grayscale` with an always-visible `Eye` restore button so hidden games can always be unhidden.
+  - **Settings Mirror:** Also accessible as a compact 6-chip toggle row under **Settings → General / Launcher** (`Visible Importers`) so users can manage visibility from either place.
+- **App & Importer Update Indicators:**
+  - **App Release Pill (`TopBar.tsx`):** When startup update checks detect a newer `xxmi-linux` GitHub release, render a compact clickable pill in the Top Bar right cluster (in place of or directly beside the muted `v0.1.0` text):
+    - Classes: `h-7 px-2.5 rounded-full bg-[#f0b93c]/15 hover:bg-[#f0b93c]/25 border border-[#f0b93c]/50 text-[#f0b93c] font-mono text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer`
+    - Label: `ArrowUpRight` (`12px`) + `v0.2.0 available` (opens the GitHub release URL in the system browser).
+  - **Importer Update Button (`ImporterCanvas.tsx`):** When the active importer package (or runtime) has an update available, light up the existing `52 × 52px` **Update** button left of **Tools** (`bg-[#f0b93c]/15 hover:bg-[#f0b93c]/25 border-[#f0b93c] text-[#f0b93c] shadow-[0_0_14px_rgba(240,185,60,0.28)]`) alongside the existing `#f0b93c` dot on the Top Bar **Packages** icon and tile status dot.
+
+### 8.2 Settings → General / Launcher (`SettingsOverlay.tsx`)
+
+Add two flat `#2c2e33` `SettingsSectionFrame` blocks below **Bound Installation** (keeping **Directories** at the bottom):
+
+- **Launcher Behavior (`rounded-[12px] bg-[#2c2e33] p-4 space-y-3.5`):**
+  - **On Game Launch:** 3-way segmented control (`bg-[#1f2024] p-0.5 rounded-[7px] border border-[#565b5e]/50`, active pill `bg-[#3b3e40] text-white`, inactive `text-[#aaaaaa]`): `Keep Open` | `Minimize` | `Close`.
+  - **Window Mode:** 4-way segmented control (same styling): `Default` | `Borderless` | `Fullscreen` | `Windowed`.
+  - **Check for updates on startup:** Standard XXMI `Switch` row (default `On`).
+  - **Visible Importers:** Compact horizontal row of 6 importer toggle chips (`GIMI`, `SRMI`, `WWMI`, `ZZMI`, `HIMI`, `EFMI`) synced with the Home tile eye toggle.
+- **Linux Launch Enhancers (`rounded-[12px] bg-[#2c2e33] p-4 space-y-3.5`, helper subtitle `"Applied on direct launches"`):**
+  - **GameMode (`gamemoderun`):** Standard `Switch` row. If `gamemoderun` is missing from `PATH`, disable the toggle and display a subtle inline hint `"Not installed"` (`text-[11px] text-[#707070] font-mono`).
+  - **MangoHud (`mangohud`):** Standard `Switch` row. Same `"Not installed"` muted hint when the binary is absent.
+
+### 8.3 Settings → Importer (`<CODE>` / `d3dx.ini`) (`SettingsOverlay.tsx`)
+
+Preserve existing **Hunting Mode**, **Shader Cache**, **Show Warnings**, **Custom Mods Directory**, **Loader Mode**, and **Force DirectX 11**, and organize the expanded controls into three clean `#2c2e33` `SettingsSectionFrame` blocks:
+
+1. **3DMigoto Overlay & Shaders (`d3dx.ini`):**
+   - `Hunting Mode` (`Off (0)` | `On (1)` | `Dev (2)`) — existing
+   - `Show Warnings` toggle — existing
+   - `Mute Warnings` toggle (default `On` — silences 3DMigoto error beep)
+   - `Shader Cache` toggle — existing
+   - `Enforce Rendering` toggle (default `On`)
+   - `Dump Shaders` toggle (default `Off`)
+2. **Injection & Config Files:**
+   - `Loader Mode` (`Auto` | `Hook` | `Inject`) & `Force DirectX 11` toggle — existing
+   - `Custom Mods Directory` path input + folder picker — existing
+   - `Overwrite d3dx.ini` toggle (default `On` — helper: `"Uncheck to preserve manual edits to d3dx.ini"`)
+   - `Injection Delay (ms)` compact numeric input (`w-24 h-8 px-2.5 rounded-[6px] bg-[#2b2c30] border border-[#565b5e] text-right font-mono text-[13px] text-[#eeeeee] focus:border-[#f0b93c]`, default `0`, `min={0}`)
+3. **Game Auto-Configuration:**
+   - `Auto-Configure Game` toggle (default `On` — helper: `"Applies recommended game config (WWMI Engine.ini LOD fix / ZZMI High Character Quality)"`)
+   - **WWMI-only** (rendered exclusively when `id === "wwmi"`): `Unlock 120 FPS` toggle (default `Off` — helper: `"Patches GameUserSettings.ini to unlock 120 FPS"`)
+
+### 8.4 Settings → Wrapper — Smart Steam Integration (`SettingsOverlay.tsx`)
+
+Place a dedicated `#2c2e33` `SettingsSectionFrame` (**Steam Launch Options**) directly above the **Launch Wrapper Command** well whenever the active importer is bound to a Steam installation:
+
+- **Status Badge Row (`flex items-center justify-between gap-3`):**
+  - Displays a flat status pill (`inline-flex items-center gap-2 px-2.5 py-1 rounded-[6px] bg-[#1f2024] border border-white/[0.08] text-[12px]`):
+    - **Clean state:** Emerald dot (`bg-[#34d399]`) + `Steam Launch Options: Clean (Unmodded via Steam, Modded via XXMI)`
+    - **Wrapped state:** Gold dot (`bg-[#f0b93c]`) + `Steam Launch Options: Wrapped (Modded via Steam & XXMI)`
+- **Action Row (`flex items-center gap-2 flex-wrap`):**
+  - **Write to Steam Launch Options** (`h-8 px-3 rounded-[6px] bg-[#2b2c30] hover:bg-[#3b3e40] border border-[#565b5e] text-[13px] text-[#eeeeee] cursor-pointer`): Injects the wrapper into Steam's `localconfig.vdf` while preserving existing user args (e.g., `MANGOHUD=1 gamemoderun`) and creating a `.bak` backup first.
+  - **Remove from Steam** (same secondary button style, `hover:border-[#ff3636]/60 hover:text-[#ff3636]`, disabled when already `Clean`): Restores clean Steam launch options.
+- **1-Line Helper (`text-[12px] text-[#aaaaaa]`):**
+  - *"Optional — leaving Steam untouched lets you play unmodded from Steam and modded when clicking Start in XXMI Linux."*
+
+### 8.5 Settings → Advanced (`SettingsOverlay.tsx`)
+
+Add a `#2c2e33` `SettingsSectionFrame` (**Launch Hooks**) between **Environment Variables** and **Custom Prefix & Runner Override**:
+
+- **Pre-Launch Command:** Full-width monospace input (`CTkEntry` recipe: `w-full h-9 px-3 rounded-[6px] bg-[#2b2c30] border border-[#565b5e] font-mono text-[12.5px] text-[#eeeeee] placeholder:text-[#707070] focus:outline-none focus:border-[#f0b93c]`), placeholder e.g. `Optional shell command run before game launch`.
+- **Post-Load Command:** Same full-width monospace input, placeholder e.g. `Optional shell command run after game launch`.
+- Both fields participate in the existing `dirty` state and sticky **Save Changes / Discard** footer bar.
