@@ -1,0 +1,115 @@
+name: Release AppImage
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0). Leave empty to use package.json version."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-appimage:
+    name: Build Linux AppImage (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Tauri & AppImage dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libfuse2 \
+            squashfs-tools
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          prefix-key: "v1-${{ matrix.arch }}"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Typecheck, build frontend, and run Rust tests
+        run: |
+          npm run typecheck
+          npm run build
+          (cd src-tauri && cargo test)
+
+      - name: Build Linux AppImage
+        run: npm run appimage
+
+      - name: Prepare release assets
+        id: assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ inputs.tag }}" ]]; then
+            TAG="${{ inputs.tag }}"
+          else
+            PKG_VER=$(node -p "require('./package.json').version")
+            TAG="v${PKG_VER}"
+          fi
+          VERSION="${TAG#v}"
+
+          mkdir -p release-assets
+          APPIMAGE_SRC=$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' | head -n 1)
+          if [[ -z "$APPIMAGE_SRC" ]]; then
+            echo "No .AppImage found in src-tauri/target/release/bundle/appimage" >&2
+            exit 1
+          fi
+
+          APPIMAGE_OUT="release-assets/XXMI-Linux-${VERSION}-${{ matrix.arch }}.AppImage"
+          cp "$APPIMAGE_SRC" "$APPIMAGE_OUT"
+          chmod +x "$APPIMAGE_OUT"
+          (cd release-assets && sha256sum "$(basename "$APPIMAGE_OUT")" > "SHA256SUMS-${{ matrix.arch }}.txt")
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          ls -lh release-assets
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.assets.outputs.tag }}
+          name: "XXMI Linux ${{ steps.assets.outputs.tag }}"
+          generate_release_notes: true
+          files: |
+            release-assets/*.AppImage
+            release-assets/SHA256SUMS-*.txt
