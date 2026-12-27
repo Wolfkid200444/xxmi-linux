@@ -281,12 +281,21 @@ mod tests {
         let mut game = fixture("XXMI fixture.exe", "game")?;
         let mut loader = fixture("3dmloader.exe", "efmi")?;
         let mut other = fixture("3dmloader.exe", "wwmi")?;
-        let snapshot = Snapshot(
-            [&game, &loader, &other]
-                .into_iter()
-                .map(|child| Process::read(Pid::from_child(child)).unwrap())
-                .collect(),
-        );
+        let read_ready = |child: &Child| {
+            let pid = Pid::from_child(child);
+            for _ in 0..40 {
+                if let Some(p) = Process::read(pid) {
+                    return p;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            Process::read(pid).expect("fixture process should be readable")
+        };
+        let snapshot = Snapshot(vec![
+            read_ready(&game),
+            read_ready(&loader),
+            read_ready(&other),
+        ]);
         let custom = Some(Path::new("/games/xxmi fixture.exe"));
         assert!(snapshot.is_importer_running(meta, custom));
 

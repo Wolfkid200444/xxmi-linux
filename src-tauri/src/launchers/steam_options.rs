@@ -204,8 +204,11 @@ pub fn get_steam_launch_status(app_id: &str, id: &str) -> SteamLaunchStatus {
         .unwrap_or_default()
 }
 fn edit(path: &Path, app: &str, id: &str, command: Option<&str>) -> Result<()> {
-    let lock = fs::File::open(path)?;
-    lock.try_lock().context("Steam settings are busy")?;
+    let lock = fs::File::options()
+        .create(true)
+        .append(true)
+        .open(path.with_extension("vdf.xxmi.lock"))?;
+    lock.lock().context("Steam settings are busy")?;
     let original = fs::read_to_string(path)?;
     let field = entry(&original, app)?.context("Steam app not found")?;
     let options = field.options.as_deref().unwrap_or_default();
