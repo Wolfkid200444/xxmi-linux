@@ -1,0 +1,26 @@
+package.json
+  h_0d2b7dea709e7c 4
+src-tauri/Cargo.lock
+  h_0d2b7dea709e7c 4979
+src-tauri/Cargo.toml
+  h_0d2b7dea709e7c 3
+src-tauri/src/commands.rs
+  h_0d2b7dea709e7c 95-114
+src-tauri/src/launchers/lutris.rs
+  h_0d2b7dea709e7c 40-44,72,74
+src-tauri/src/launchers/mod.rs
+  h_0d2b7dea709e7c 164-173,229-245,250-256
+src-tauri/tauri.conf.json
+  h_0d2b7dea709e7c 4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6decfec564212dce2c2bf24adf6d4ae4b4870e4c",
+  "prompts": {},
+  "humans": {
+    "h_0d2b7dea709e7c": {
+      "author": "Wolfkid200444 <32025746+Wolfkid200444@users.noreply.github.com>"
+    }
+  }
+}
