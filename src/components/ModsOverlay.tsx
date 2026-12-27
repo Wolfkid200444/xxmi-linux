@@ -1,11 +1,34 @@
 import { useState } from "react";
+import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, FolderSearch, RefreshCw } from "lucide-react";
 import { backend } from "../backend";
 import { useApp } from "../store";
 import { OverlayShell, SearchField, Segments, Switch } from "./ui";
 
 export default function ModsOverlay() {
-  const { state, id, code, mods, loadingMods, refreshMods, fail } = useApp();
+  const {
+    id,
+    code,
+    saved,
+    mods,
+    modsDir,
+    setModsDir,
+    loadingMods,
+    refreshMods,
+    saving,
+    fail,
+  } = useApp();
+  async function chooseFolder() {
+    try {
+      const path = await pickFolder({
+        directory: true,
+        title: `Choose ${code} mods folder`,
+      });
+      if (path) await setModsDir(path);
+    } catch (e) {
+      fail(e);
+    }
+  }
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "enabled" | "disabled">("all");
   const list = mods?.mods.filter(
@@ -45,6 +68,28 @@ export default function ModsOverlay() {
         </>
       }
     >
+      <div className="row shrink-0 px-5 pt-3">
+        <code className="path flex-1" title={modsDir}>
+          {modsDir}
+        </code>
+        <button
+          className="btn"
+          disabled={saving || loadingMods}
+          onClick={chooseFolder}
+        >
+          <FolderSearch />
+          Change Folder
+        </button>
+        {saved.modsDir && (
+          <button
+            className="ghost"
+            disabled={saving || loadingMods}
+            onClick={() => setModsDir(null)}
+          >
+            Reset
+          </button>
+        )}
+      </div>
       <div className="between px-5 py-3 border-b border-white/[0.06]">
         <SearchField
           id="mod-search"
@@ -75,7 +120,7 @@ export default function ModsOverlay() {
                   <Switch
                     label={m.name}
                     checked={m.enabled}
-                    disabled={loadingMods}
+                    disabled={loadingMods || saving}
                     change={(v) => refreshMods(m.folder, v)}
                   />
                   <div className="min-w-0">
@@ -91,7 +136,7 @@ export default function ModsOverlay() {
                     </div>
                     <div className="row mt-0.5">
                       <code className="path" title={m.folder}>
-                        Mods/{m.folder}
+                        {m.folder}/
                       </code>
                       {!m.enabled && (
                         <span className="badge muted font-mono text-[10px]">
@@ -141,11 +186,8 @@ export default function ModsOverlay() {
               </>
             ) : (
               <>
-                <h2>No mods found in {id}/Mods/</h2>
+                <h2>No mods found in this folder</h2>
                 <p>Place each mod in its own folder, then refresh the list.</p>
-                <code className="inline-block secondary max-w-full truncate">
-                  {state.dataDir}/importers/{id}/Mods/
-                </code>
                 <div>{open}</div>
               </>
             )}

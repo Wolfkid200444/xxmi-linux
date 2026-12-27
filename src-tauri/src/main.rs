@@ -21,11 +21,12 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            commands::watch_logs(app.handle().clone())?;
+            commands::watch_logs(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_app_state,
+            commands::set_data_dir,
             commands::scan_launchers,
             commands::bind_install,
             commands::unbind_install,

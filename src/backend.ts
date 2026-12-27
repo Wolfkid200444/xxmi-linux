@@ -51,6 +51,7 @@ export interface Settings {
   hunting: 0 | 1 | 2;
   showWarnings: boolean;
   cacheShaders: boolean;
+  modsDir: string | null;
   directLaunch: boolean;
   prefix: string | null;
   runner: string | null;
@@ -60,6 +61,9 @@ export interface Settings {
 }
 export interface AppState {
   dataDir: string;
+  defaultDataDir: string;
+  customDataDir: string | null;
+  dataDirFromEnv: boolean;
   configPath: string;
   importers: Importer[];
   settings: Record<ImporterId, Settings>;
@@ -94,6 +98,8 @@ export interface Progress {
 export type Folder = "mods" | "importer" | "data" | "config" | "bin";
 export const backend = {
   getAppState: () => invoke<AppState>("get_app_state"),
+  setDataDir: (path: string | null) =>
+    invoke<AppState>("set_data_dir", { path }),
   scanLaunchers: () => invoke<Scan>("scan_launchers"),
   bindInstall: (id: ImporterId, install: Install) =>
     invoke<void>("bind_install", { id, install }),

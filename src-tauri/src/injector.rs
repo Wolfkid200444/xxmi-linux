@@ -4,7 +4,7 @@ use crate::{
     d3dx_ini,
     importers::{self, Importer},
     launchers::Kind,
-    packages,
+    mods, packages,
 };
 use anyhow::{ensure, Context, Result};
 use nix::{
@@ -78,6 +78,8 @@ pub fn execute(
     } else {
         None
     };
+    // Both desktop launches and --wrap start the loader here.
+    mods::sync_mods_link(&dir, s.mods_dir.as_deref())?;
     paths.log(&format!("Starting {} in {}", meta.id, p.prefix.display()));
     let _loader = Loader(
         spawn(

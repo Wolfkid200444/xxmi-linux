@@ -1,7 +1,74 @@
 use anyhow::{ensure, Context, Result};
 use nix::fcntl::{renameat2, RenameFlags};
 use serde::Serialize;
-use std::{fs, path::Path, time::UNIX_EPOCH};
+use std::{fs, io::ErrorKind, os::unix::fs::symlink, path::Path, time::UNIX_EPOCH};
+
+pub fn sync_mods_link(importer_dir: &Path, custom_mods_dir: Option<&Path>) -> Result<()> {
+    if !importer_dir.try_exists()? {
+        return Ok(());
+    }
+    let link = importer_dir.join("Mods");
+    // Inspect the link itself, including when its old target is missing.
+    let existing = match link.symlink_metadata() {
+        Ok(meta) => Some(meta.file_type()),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    let linked = existing.is_some_and(|kind| kind.is_symlink());
+    let Some(target) = custom_mods_dir else {
+        ensure!(
+            linked || existing.is_none_or(|kind| kind.is_dir()),
+            "Refusing to replace {}",
+            link.display()
+        );
+        if linked {
+            fs::remove_file(&link)?;
+        }
+        if linked || existing.is_none() {
+            fs::create_dir(&link)?;
+        }
+        return Ok(());
+    };
+
+    ensure!(
+        target.is_absolute(),
+        "Mods directory must be an absolute path"
+    );
+    ensure!(
+        !target.starts_with(&link),
+        "Choose a folder outside {}",
+        link.display()
+    );
+    if let Some(kind) = existing.filter(|_| !linked) {
+        ensure!(kind.is_dir(), "Refusing to replace {}", link.display());
+        ensure!(
+            fs::read_dir(&link)?.next().transpose()?.is_none(),
+            "Move or back up the existing mods in {} and empty the folder before linking a custom mods directory.",
+            link.display()
+        );
+    }
+    fs::create_dir_all(target)
+        .with_context(|| format!("Cannot create mods directory {}", target.display()))?;
+    let resolved = target.canonicalize()?;
+    let importer = importer_dir.canonicalize()?;
+    ensure!(
+        !importer.starts_with(&resolved) && !resolved.starts_with(importer.join("Mods")),
+        "Choose a mods directory that won't create a circular link at {}",
+        link.display()
+    );
+    if linked {
+        if fs::read_link(&link)? == target {
+            return Ok(());
+        }
+        fs::remove_file(&link)?;
+    } else if existing.is_some() {
+        // remove_dir also refuses if a file appeared after the check above.
+        fs::remove_dir(&link)?;
+    }
+    symlink(target, &link)
+        .with_context(|| format!("Cannot link {} to {}", link.display(), target.display()))
+}
+
 const PREFIX: &str = "DISABLED_";
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -109,6 +176,62 @@ pub fn toggle(dir: &Path, folder: &str, enabled: bool) -> Result<List> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn links_retargets_and_resets_without_moving_mods() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path().join("efmi");
+        let link = dir.join("Mods");
+        let skins = tmp.path().join("Skins");
+        let other = tmp.path().join("Other");
+        sync_mods_link(&dir, Some(&skins))?;
+        assert!(!dir.exists());
+        fs::create_dir_all(&link)?;
+        sync_mods_link(&dir, Some(&skins))?;
+        assert_eq!(fs::read_link(&link)?, skins);
+        fs::write(link.join("first.ini"), "first")?;
+        sync_mods_link(&dir, Some(&skins))?;
+        sync_mods_link(&dir, Some(&other))?;
+        assert_eq!(fs::read_link(&link)?, other);
+        fs::write(link.join("second.ini"), "second")?;
+        sync_mods_link(&dir, None)?;
+        assert!(link.symlink_metadata()?.is_dir());
+        assert!(fs::read_dir(&link)?.next().is_none());
+        assert_eq!(fs::read_to_string(skins.join("first.ini"))?, "first");
+        assert_eq!(fs::read_to_string(other.join("second.ini"))?, "second");
+        Ok(())
+    }
+    #[test]
+    fn handles_missing_and_dangling_links() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        let link = dir.join("Mods");
+        let target = dir.join("Skins");
+        sync_mods_link(dir, Some(&target))?;
+        fs::remove_dir(&target)?;
+        sync_mods_link(dir, Some(&dir.join("Other")))?;
+        assert_eq!(fs::read_link(&link)?, dir.join("Other"));
+        fs::remove_dir(dir.join("Other"))?;
+        sync_mods_link(dir, None)?;
+        assert!(link.symlink_metadata()?.is_dir());
+        assert!(sync_mods_link(dir, Some(&link)).is_err());
+        assert!(sync_mods_link(dir, Some(&link.join("nested"))).is_err());
+        assert!(!link.is_symlink());
+        Ok(())
+    }
+    #[test]
+    fn refuses_to_replace_existing_mods() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        let link = dir.join("Mods");
+        fs::create_dir(&link)?;
+        fs::write(link.join("user.ini"), "mine")?;
+        let error = sync_mods_link(dir, Some(&dir.join("Skins")))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("back up") && error.contains(link.to_str().unwrap()));
+        assert_eq!(fs::read_to_string(link.join("user.ini"))?, "mine");
+        Ok(())
+    }
     #[test]
     fn toggles_by_name_without_clobbering() {
         let tmp = tempfile::tempdir().unwrap();

@@ -1,6 +1,6 @@
 use crate::{
     config::{atomic_write, Paths},
-    d3dx_ini, importers,
+    d3dx_ini, importers, mods,
 };
 use anyhow::{bail, ensure, Context, Result};
 use reqwest::{blocking::Client, StatusCode};
@@ -108,10 +108,10 @@ pub fn installed(paths: &Paths, id: &str) -> bool {
 }
 pub fn check(paths: &Paths) -> Result<Vec<Update>> {
     let client = client()?;
-    let c = paths.load()?;
+    let versions = paths.versions(&paths.load()?)?;
     Ok(importers::packages()
         .map(|(id, _)| {
-            let installed = c.versions.get(id).filter(|_| installed(paths, id)).cloned();
+            let installed = versions.get(id).filter(|_| installed(paths, id)).cloned();
             let (latest, error) = match release(&client, id) {
                 Ok((tag, _)) => (Some(tag), None),
                 Err(e) => (None, Some(format!("{e:#}"))),
@@ -262,7 +262,13 @@ pub fn sync_libs(paths: &Paths, id: &str) -> Result<()> {
 }
 pub fn install(paths: &Paths, id: &str, emit: impl Fn(Progress)) -> Result<String> {
     let client = client()?;
-    directory(&paths.data)?;
+    if paths.data == Paths::default_data_dir()? {
+        directory(&paths.data)?;
+    } else {
+        // An explicitly selected data root may itself be a symlink.
+        // Package-controlled subdirectories still go through directory().
+        fs::create_dir_all(&paths.data)?;
+    }
     let lock = fs::File::options()
         .create(true)
         .append(true)
@@ -311,13 +317,15 @@ pub fn install(paths: &Paths, id: &str, emit: impl Fn(Progress)) -> Result<Strin
                     }
                 }
                 deploy(&dir, files)?;
-                fs::create_dir_all(dir.join("Mods"))?;
+                if let Some(target) = &c.settings[id].mods_dir {
+                    mods::sync_mods_link(&dir, Some(target))?;
+                } else if !dir.join("Mods").is_symlink() {
+                    directory(&dir.join("Mods"))?;
+                }
                 sync_libs(paths, id)?;
             }
         }
-        paths.update(|c| {
-            c.versions.insert(id.into(), tag.clone());
-        })?;
+        paths.record_version(id, &tag)?;
         paths.log(&format!("Installed {id} {tag}"));
         version = tag;
         report("complete", 100)
@@ -337,6 +345,20 @@ mod tests {
             zip.write_all(b"new").unwrap();
         }
         zip.finish().unwrap().into_inner()
+    }
+    #[test]
+    fn extraction_leaves_linked_mods_untouched() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let target = tempfile::tempdir()?;
+        let link = root.path().join("Mods");
+        std::os::unix::fs::symlink(target.path(), &link)?;
+        fs::write(target.path().join("user.ini"), "mine")?;
+        deploy(root.path(), unpack(&archive("Mods/user.ini"), false)?)?;
+        deploy(root.path(), unpack(&archive("Mods/new.ini"), false)?)?;
+        assert_eq!(fs::read_link(link)?, target.path());
+        assert_eq!(fs::read_to_string(target.path().join("user.ini"))?, "mine");
+        assert!(!target.path().join("new.ini").exists());
+        Ok(())
     }
     #[test]
     fn protects_mods_and_rejects_traversal() {
@@ -372,6 +394,6 @@ fn live_package_installation() -> Result<()> {
         assert!(dir.join("d3d11.dll").is_file());
         assert!(fs::read_to_string(dir.join("d3dx.ini"))?.contains("3dmloader.exe"));
     }
-    assert_eq!(paths.load()?.versions.len(), 8);
+    assert_eq!(paths.versions(&paths.load()?)?.len(), 8);
     Ok(())
 }

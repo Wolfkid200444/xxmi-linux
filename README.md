@@ -58,7 +58,11 @@ Only Steam uses the literal `%command%` placeholder in these examples. The four 
 
 Settings are saved in `$XDG_CONFIG_HOME/xxmi-linux/config.json` (default `~/.config/xxmi-linux/config.json`). Environment overrides are stored in plain text. Enter each launch argument in its own field to preserve spaces.
 
-Packages, mod folders and `xxmi.log` live under `$XDG_DATA_HOME/xxmi-linux` (default `~/.local/share/xxmi-linux`). Open these directories from **Settings → General / Launcher**. The **Live Logs** overlay shows the resolved loader or Steam command, recent history and output from direct desktop launches. External wrapper processes keep their own stdout and stderr. A successful Steam handoff reports the Steam command's exit status. **Clear** removes saved log history and clears the current output view.
+Use **Settings → General / Launcher → Data Directory** to change where XXMI stores packages, the shared runtime and `xxmi.log`. **Apply** leaves existing files in place. **Reset** restores `$XDG_DATA_HOME/xxmi-linux` (default `~/.local/share/xxmi-linux`). An absolute `XXMI_DATA_DIR` overrides the saved preference for any launcher or wrapper process that inherits it.
+
+To keep mods elsewhere, select the game and use **Mods → Change Folder** or enter an absolute path in **Settings → Importer → Custom Mods Directory** and save. For example, EFMI can load from `/mnt/Chunky/Mods/EFMI/Skins/`. XXMI links the importer's `Mods` folder to that directory. Move or back up any existing mods and empty the original folder first. **Mods → Reset** restores an empty local folder and leaves the external files intact.
+
+The **Live Logs** overlay shows the resolved loader or Steam command, recent history and output from direct desktop launches. External wrapper processes keep their own stdout and stderr. A successful Steam handoff reports the Steam command's exit status. **Clear** removes saved log history and clears the current output view.
 
 Use Ctrl+0 for Home, Ctrl+1 through Ctrl+6 to switch games, Ctrl+M for mods, Ctrl+, for settings, Ctrl+R to reload state and mods, Ctrl+F to search mods, Ctrl+L to toggle logs and Escape to dismiss a dialog.
 

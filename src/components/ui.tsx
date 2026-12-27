@@ -176,12 +176,14 @@ export function PathField({
   value,
   change,
   placeholder,
+  children,
 }: {
   label: string;
   directory?: boolean;
   value: string | null;
   change: (v: string | null) => void;
   placeholder?: string;
+  children?: ReactNode;
 }) {
   const [error, setError] = useState("");
   async function browse() {
@@ -208,6 +210,7 @@ export function PathField({
           <FolderOpen />
           Browse
         </button>
+        {children}
       </div>
       {error && <p className="bad">{error}</p>}
     </div>

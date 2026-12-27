@@ -78,6 +78,7 @@ export function makeDraft({ env, ...s }: Settings): Draft {
 export const defaults: Settings = {
   hunting: 0,
   cacheShaders: true,
+  modsDir: null,
   showWarnings: true,
   mode: "auto",
   dx11: true,
@@ -115,9 +116,7 @@ export function useController(initial: AppState) {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [installing, setInstalling] = useState<PackageId | null>(null);
   const [listening, setListening] = useState(false);
-  const [modsById, setMods] = useState<Partial<Record<ImporterId, ModList>>>(
-    {},
-  );
+  const [mods, setMods] = useState<ModList>();
   const [loadingMods, setLoadingMods] = useState(false);
   const [wrap, setWrap] = useState("");
   const [preview, setPreview] = useState("");
@@ -135,6 +134,9 @@ export function useController(initial: AppState) {
   const code = id.toUpperCase();
   const bound = state.bindings[id];
   const saved = state.settings[id];
+  const modsDir =
+    saved.modsDir ??
+    `${state.dataDir.replace(/\/+$/, "")}/importers/${id}/Mods`;
   const draft = drafts[id] ?? makeDraft(saved);
   const dirty = JSON.stringify(draft) !== JSON.stringify(makeDraft(saved));
   const wrapper = fullPath ? wrap : `xxmi-linux --wrap ${id} -- %command%`;
@@ -211,8 +213,7 @@ export function useController(initial: AppState) {
         const result = folder
           ? await backend.toggleMod(id, folder, enabled)
           : await backend.listMods(id);
-        if (seq === modSeq.current)
-          setMods((old) => ({ ...old, [id]: result }));
+        if (seq === modSeq.current) setMods(result);
       } catch (e) {
         fail(e);
       } finally {
@@ -225,8 +226,9 @@ export function useController(initial: AppState) {
     void rescan();
   }, [rescan]);
   useEffect(() => {
+    setMods(undefined);
     void refreshMods();
-  }, [refreshMods]);
+  }, [refreshMods, modsDir]);
   useEffect(() => {
     let active = true;
     const sub = backend.onProgress((p) => {
@@ -352,12 +354,49 @@ export function useController(initial: AppState) {
   function edit(next?: Draft) {
     setDrafts((old) => ({ ...old, [id]: next }));
   }
+  async function setDataDir(path: string | null) {
+    setSaving(true);
+    try {
+      const next = await backend.setDataDir(path);
+      ++refreshSeq.current;
+      setState(next);
+      if (next.dataDir !== state.dataDir) {
+        setUpdates([]);
+        setUnread(false);
+      }
+      notify(
+        next.dataDirFromEnv
+          ? "Data directory preference saved"
+          : "Data directory updated",
+      );
+      return true;
+    } catch (e) {
+      fail(e);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+  async function setModsDir(path: string | null) {
+    setSaving(true);
+    try {
+      await backend.saveImporterSettings(id, { ...saved, modsDir: path });
+      await refresh();
+      if (path === saved.modsDir) await refreshMods();
+      notify(`${code} mods directory updated`);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setSaving(false);
+    }
+  }
   async function save(dxOnly = false) {
     const { variables, override, ...fields } = draft;
     const settings = dxOnly
       ? { ...saved, dx11: true }
       : { ...fields, env: Object.fromEntries(variables) };
     if (!dxOnly) {
+      settings.modsDir = settings.modsDir?.trim() || null;
       if (
         variables.some(([k]) => !k.trim() || k.includes("=")) ||
         Object.keys(settings.env).length !== variables.length
@@ -423,7 +462,10 @@ export function useController(initial: AppState) {
     installing,
     progress,
     canInstall: listening && !installing && !running,
-    mods: modsById[id],
+    mods,
+    modsDir,
+    setModsDir,
+    setDataDir,
     loadingMods,
     refreshMods,
     wrapper,

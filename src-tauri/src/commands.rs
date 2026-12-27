@@ -1,6 +1,6 @@
 use crate::{
     cli_wrap,
-    config::{Config, Paths, Settings},
+    config::{Paths, Settings},
     d3dx_ini,
     importers::{self, Importer},
     injector,
@@ -32,10 +32,14 @@ async fn blocking<T: Send + 'static>(
 #[serde(rename_all = "camelCase")]
 pub struct AppState {
     data_dir: PathBuf,
+    default_data_dir: PathBuf,
+    custom_data_dir: Option<PathBuf>,
+    data_dir_from_env: bool,
     config_path: PathBuf,
     importers: &'static [Importer],
-    #[serde(flatten)]
-    config: Config,
+    settings: BTreeMap<String, Settings>,
+    bindings: BTreeMap<String, Install>,
+    versions: BTreeMap<String, String>,
     prefix_ready: BTreeMap<&'static str, bool>,
     installed: BTreeMap<&'static str, bool>,
 }
@@ -59,16 +63,26 @@ pub fn get_app_state() -> Reply<AppState> {
             })
             .collect();
         Ok(AppState {
+            versions: p.versions(&config)?,
             data_dir: p.data.clone(),
+            default_data_dir: Paths::default_data_dir()?,
+            custom_data_dir: config.data_dir.filter(|p| p.is_absolute()),
+            data_dir_from_env: Paths::env_data_dir().is_some(),
             config_path: p.config.clone(),
             importers: importers::IMPORTERS,
-            config,
+            settings: config.settings,
+            bindings: config.bindings,
             prefix_ready,
             installed: importers::packages()
                 .map(|(id, _)| (id, packages::installed(p, id)))
                 .collect(),
         })
     })
+}
+#[tauri::command]
+pub fn set_data_dir(path: Option<String>) -> Reply<AppState> {
+    call(|p| p.set_data_dir(path.as_deref()))?;
+    get_app_state()
 }
 #[tauri::command]
 pub async fn scan_launchers() -> Reply<Scan> {
@@ -97,6 +111,7 @@ pub fn save_importer_settings(id: String, settings: Settings) -> Reply<()> {
     call(|p| {
         let dir = p.importer(&id)?;
         settings.validate()?;
+        mods::sync_mods_link(&dir, settings.mods_dir.as_deref())?;
         if dir.join("d3dx.ini").is_file() {
             d3dx_ini::apply(&dir, &settings)?
         }
@@ -118,13 +133,18 @@ pub async fn install_or_update_package(app: tauri::AppHandle, id: String) -> Rep
 pub async fn check_updates() -> Reply<Vec<packages::Update>> {
     blocking(packages::check).await
 }
+fn mods_dir(p: &Paths, id: &str) -> Result<PathBuf> {
+    let config = p.load()?;
+    let settings = config.settings.get(id).context("Unknown importer")?;
+    p.mods_dir(id, settings)
+}
 #[tauri::command]
 pub fn list_mods(id: String) -> Reply<mods::List> {
-    call(|p| mods::list(&p.importer(&id)?.join("Mods")))
+    call(|p| mods::list(&mods_dir(p, &id)?))
 }
 #[tauri::command]
 pub fn toggle_mod(id: String, folder: String, enabled: bool) -> Reply<mods::List> {
-    call(|p| mods::toggle(&p.importer(&id)?.join("Mods"), &folder, enabled))
+    call(|p| mods::toggle(&mods_dir(p, &id)?, &folder, enabled))
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -142,14 +162,8 @@ pub fn open_folder(app: tauri::AppHandle, folder: Folder, id: Option<String>) ->
             Folder::Data => p.data.clone(),
             Folder::Config => p.config.parent().unwrap().into(),
             Folder::Bin => p.data.join("bin"),
-            Folder::Importer | Folder::Mods => {
-                let root = p.importer(id.as_deref().context("Importer ID required")?)?;
-                if matches!(folder, Folder::Mods) {
-                    root.join("Mods")
-                } else {
-                    root
-                }
-            }
+            Folder::Importer => p.importer(id.as_deref().context("Importer ID required")?)?,
+            Folder::Mods => mods_dir(p, id.as_deref().context("Importer ID required")?)?,
         };
         fs::create_dir_all(&dir)?;
         if !dir.is_dir() {
@@ -184,16 +198,15 @@ pub fn launch_preview(id: String) -> Reply<String> {
 #[tauri::command]
 pub fn open_importer_item(app: tauri::AppHandle, id: String, folder: Option<String>) -> Reply<()> {
     call(|p| {
-        let root = p.importer(&id)?;
         let path = match folder {
             Some(name) => {
                 mods::validate(&name)?;
-                let path = root.join("Mods").join(name);
+                let path = mods_dir(p, &id)?.join(name);
                 anyhow::ensure!(path.symlink_metadata()?.is_dir(), "Invalid mod directory");
                 path
             }
             None => {
-                let path = root.join("d3dx.ini");
+                let path = p.importer(&id)?.join("d3dx.ini");
                 anyhow::ensure!(path.symlink_metadata()?.is_file(), "Invalid d3dx.ini");
                 path
             }
@@ -213,23 +226,34 @@ pub fn clear_logs() -> Reply<()> {
 }
 
 // Also see activity from separate --wrap processes launched by Steam.
-pub fn watch_logs(app: tauri::AppHandle) -> Result<()> {
-    let paths = Paths::new()?;
-    let path = paths.data.join("xxmi.log");
+pub fn watch_logs(app: tauri::AppHandle) {
     std::thread::spawn(move || {
+        let mut paths = None::<Paths>;
+        let mut config_time = None;
         let mut previous = None;
         loop {
-            let current = fs::metadata(&path)
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            let modified = paths
+                .as_ref()
+                .and_then(|p| fs::metadata(&p.config).ok()?.modified().ok());
+            if paths.is_none() || config_time != modified {
+                if let Ok(next) = Paths::new() {
+                    config_time = modified;
+                    paths = Some(next);
+                }
+            }
+            let Some(paths) = &paths else { continue };
+            let path = paths.data.join("xxmi.log");
+            let metadata = fs::metadata(&path)
                 .ok()
                 .map(|m| (m.len(), m.modified().ok()));
+            let current = Some((path, metadata));
             if current != previous {
                 if let Ok(lines) = paths.logs() {
                     let _ = app.emit("log-history", lines);
                     previous = current;
                 }
             }
-            std::thread::sleep(std::time::Duration::from_millis(400));
         }
     });
-    Ok(())
 }

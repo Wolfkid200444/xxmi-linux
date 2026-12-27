@@ -85,7 +85,7 @@ function Workspace({ initial }: { initial: AppState }) {
         {overlay === "launchers" && <LaunchersOverlay />}
         {overlay === "packages" && <PackagesOverlay />}
         {/* Keep the process-output and history subscriptions alive between dialogs. */}
-        <LogsOverlay />
+        <LogsOverlay key={app.state.dataDir} />
         {!overlay && <Toast />}
       </main>
     </Context.Provider>

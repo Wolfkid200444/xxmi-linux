@@ -86,6 +86,59 @@ esac
 }
 
 #[test]
+fn wrapper_resolves_data_root_and_links_mods_before_starting_loader() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let config = root.join("config/xxmi-linux");
+    let data = root.join("saved data");
+    let env = root.join("environment data");
+    let mods = root.join("EFMI/Skins");
+    fs::create_dir_all(&config).unwrap();
+    fs::create_dir_all(&mods).unwrap();
+    fs::write(mods.join("example.ini"), "loaded").unwrap();
+    fs::write(
+        config.join("config.json"),
+        serde_json::json!({"dataDir": data, "settings": {"efmi": {"modsDir": mods}}}).to_string(),
+    )
+    .unwrap();
+    let runner = root.join("wine64");
+    fs::write(
+        &runner,
+        r#"#!/bin/sh
+case "$1" in
+  */3dmloader.exe)
+    cat "$2/Mods/example.ini" > "$HOME/result" ;;
+  *)
+    for i in $(seq 1 100); do grep -qs loaded "$HOME/result" && exit 0; sleep 0.01; done
+    exit 1 ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&runner, fs::Permissions::from_mode(0o755)).unwrap();
+    for (path, override_dir) in [(&data, Path::new("relative")), (&env, env.as_path())] {
+        let importer = path.join("importers/efmi");
+        fs::create_dir_all(&importer).unwrap();
+        fs::create_dir_all(path.join("bin")).unwrap();
+        fs::write(path.join("bin/3dmloader.exe"), b"fixture").unwrap();
+        fs::write(importer.join("d3dx.ini"), "[Loader]\n").unwrap();
+        fs::write(importer.join("d3d11.dll"), b"fixture").unwrap();
+        let status = cli(root)
+            .env("WINEPREFIX", root)
+            .env("XXMI_DATA_DIR", override_dir)
+            .args(["--wrap", "efmi", "--"])
+            .arg(&runner)
+            .arg("game.exe")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(fs::read_link(importer.join("Mods")).unwrap(), mods);
+        assert!(path.join("xxmi.log").is_file());
+        fs::remove_file(root.join("result")).unwrap();
+    }
+}
+
+#[test]
 fn cross_launcher_scan_includes_unmatched_games() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

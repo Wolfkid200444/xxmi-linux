@@ -30,7 +30,11 @@ Use the typed `backend` object and exported interfaces in [src/backend.ts](../sr
 
 Subscribe to `backend.onProgress` before installing. Its return value resolves to an unsubscribe function. Each package, including missing shared dependencies, reports its own progress. Refresh state after completion. The installer checks release asset size and available GitHub SHA-256 digests, skips Mods entries and backs up an existing d3dx.ini to d3dx.ini.bak on upgrade. Three requested SpectrumQT release endpoints currently return 404. Fallbacks follow the XXMI Launcher definitions for [GIMI](https://github.com/SpectrumQT/XXMI-Launcher/blob/main/src/xxmi_launcher/core/packages/model_importers/gimi_package.py), [ZZMI](https://github.com/SpectrumQT/XXMI-Launcher/blob/main/src/xxmi_launcher/core/packages/model_importers/zzmi_package.py) and [HIMI](https://github.com/SpectrumQT/XXMI-Launcher/blob/main/src/xxmi_launcher/core/packages/model_importers/himi_package.py).
 
-The config file is `$XDG_CONFIG_HOME/xxmi-linux/config.json`. Data lives in `$XDG_DATA_HOME/xxmi-linux/`. The respective defaults are `~/.config` and `~/.local/share`. Shared executables and libraries live in `bin/`. Each importer has its own `importers/<id>/d3dx.ini` and `Mods/`. Environment overrides are stored in plain text in the config file.
+The config file stays at `$XDG_CONFIG_HOME/xxmi-linux/config.json`. Both desktop and wrapper use the first absolute path from `XXMI_DATA_DIR` and the saved `dataDir`, falling back to `$XDG_DATA_HOME/xxmi-linux`. The XDG defaults are `~/.config` and `~/.local/share`. Environment overrides in importer settings are stored in plain text.
+
+`backend.setDataDir(path)` creates and saves the chosen directory. Pass `null` or an empty string to reset. The returned app state reports the active `dataDir`, `defaultDataDir`, saved `customDataDir` and `dataDirFromEnv`. Package versions are tracked separately for each data directory. Changing paths leaves files in place.
+
+Shared executables and libraries live in `bin/`. Each importer has its own `importers/<id>/d3dx.ini` and `Mods/`. An absolute `settings[id].modsDir` makes `Mods` a symlink to the selected folder. Saving settings, installing the importer and starting the loader synchronize the link. A nonempty local folder blocks linking. Clearing the setting replaces the link with an empty local directory.
 
 ## Launching
 

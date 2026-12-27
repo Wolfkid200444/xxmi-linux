@@ -49,6 +49,72 @@ function Remove({ label, remove }: { label: string; remove: () => void }) {
     </button>
   );
 }
+function DataDirectory() {
+  const { state, setDataDir, checking, installing, running, fail } = useApp();
+  const { dataDir, customDataDir, defaultDataDir, dataDirFromEnv } = state;
+  const [path, setPath] = useState(customDataDir);
+  const busy = !!(checking || installing || running);
+  async function apply(value: string | null) {
+    if (await setDataDir(value)) setPath(value);
+  }
+  const next = path?.trim() || null;
+  return (
+    <section className="section">
+      <div className="between">
+        <div className="min-w-0">
+          <h3>Data Directory</h3>
+          <code className="path" title={dataDir}>
+            {dataDir}
+          </code>
+        </div>
+        <button
+          className="btn"
+          onClick={() => backend.openFolder("data").catch(fail)}
+        >
+          <FolderOpen />
+          Open
+        </button>
+      </div>
+      <p>
+        XXMI stores packages, 3dmloader.exe and logs here. Changing the folder
+        leaves existing files in place.
+      </p>
+      {dataDirFromEnv && (
+        <p className="warn">
+          XXMI_DATA_DIR overrides this setting. Unset it and restart to use the
+          saved directory.
+        </p>
+      )}
+      <PathField
+        directory
+        label="Custom data directory"
+        value={path}
+        placeholder={defaultDataDir}
+        change={setPath}
+      >
+        <button
+          className="primary"
+          disabled={busy || next === customDataDir}
+          onClick={() => apply(next)}
+        >
+          Apply
+        </button>
+        <button
+          className="ghost"
+          disabled={busy || (!customDataDir && !path)}
+          onClick={() => apply(null)}
+          title={defaultDataDir}
+        >
+          <RotateCcw />
+          Reset
+        </button>
+      </PathField>
+      {busy && (
+        <p>Wait for the current task to finish before changing directories.</p>
+      )}
+    </section>
+  );
+}
 export default function SettingsOverlay() {
   const a = useApp();
   const d = a.draft;
@@ -78,7 +144,6 @@ export default function SettingsOverlay() {
     ["advanced", "Advanced"],
   ];
   const directories: [Folder, string, string][] = [
-    ["data", "Data Directory", a.state.dataDir],
     ["config", "Configuration", a.state.configPath],
     ["bin", "Shared Runtime", a.state.dataDir + "/bin"],
   ];
@@ -165,6 +230,7 @@ export default function SettingsOverlay() {
                     />
                   </Row>
                 </section>
+                <DataDirectory key={a.state.customDataDir} />
                 <section className="section">
                   <h3>Directories</h3>
                   {directories.map(([folder, label, path]) => (
@@ -189,6 +255,28 @@ export default function SettingsOverlay() {
             )}
             {a.settingsTab === "importer" && (
               <>
+                <section className="section">
+                  <h3>Custom Mods Directory</h3>
+                  <p>
+                    XXMI creates a symlink from <code>{a.id}/Mods</code> to this
+                    folder so 3DMigoto loads mods directly from it.
+                  </p>
+                  <PathField
+                    directory
+                    label={a.code + " mods folder"}
+                    value={d.modsDir}
+                    placeholder={`/mnt/Chunky/Mods/${a.code}/Skins`}
+                    change={(modsDir) => patch({ modsDir })}
+                  >
+                    <button
+                      className="ghost"
+                      disabled={!d.modsDir}
+                      onClick={() => patch({ modsDir: null })}
+                    >
+                      Clear
+                    </button>
+                  </PathField>
+                </section>
                 <section className="section">
                   <h3>d3dx.ini Runtime · 3DMigoto</h3>
                   <Row label="Hunting Mode" detail={hunting[d.hunting]}>
