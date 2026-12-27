@@ -1,3 +1,6 @@
+mod processes;
+pub use processes::{running_importers, stop};
+
 use crate::{
     cli_wrap::{self, Plan},
     config::{Paths, Settings},
@@ -17,7 +20,8 @@ use signal_hook::{
 };
 use std::{
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
+    fs::File,
     os::unix::process::{CommandExt, ExitStatusExt},
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
@@ -35,6 +39,103 @@ fn command(args: &[OsString]) -> Command {
     c.args(&args[1..]);
     c
 }
+// AppRun's GTK setup belongs to the AppImage alone. Preserve native desktop
+// settings on launches that don't originate from an AppImage.
+fn sanitize_appimage(cmd: &mut Command) -> Result<()> {
+    let appdir = env::var_os("APPDIR").filter(|d| !d.is_empty());
+    if appdir.is_none() && env::var_os("APPIMAGE").is_none() {
+        return Ok(());
+    }
+    for key in [
+        "APPIMAGE",
+        "APPDIR",
+        "OWD",
+        "ARGV0",
+        "PYTHONDONTWRITEBYTECODE",
+        "GTK_DATA_PREFIX",
+        "GTK_THEME",
+        "GSETTINGS_SCHEMA_DIR",
+        "GI_TYPELIB_PATH",
+        "GIO_MODULE_DIR",
+        "GTK_EXE_PREFIX",
+        "GTK_PATH",
+        "GTK_IM_MODULE_FILE",
+        "GDK_PIXBUF_MODULE_FILE",
+    ] {
+        cmd.env_remove(key);
+    }
+    if let Some(dir) = appdir {
+        if let Some(pyhome) = cmd
+            .get_envs()
+            .find(|(k, _)| *k == "PYTHONHOME")
+            .map(|(_, v)| v.map(OsStr::to_owned))
+            .unwrap_or_else(|| env::var_os("PYTHONHOME"))
+        {
+            if Path::new(&pyhome).starts_with(&dir) {
+                cmd.env_remove("PYTHONHOME");
+            }
+        }
+        for key in [
+            "PATH",
+            "LD_LIBRARY_PATH",
+            "PYTHONPATH",
+            "XDG_DATA_DIRS",
+            "QT_PLUGIN_PATH",
+            "GST_PLUGIN_SYSTEM_PATH",
+            "GST_PLUGIN_SYSTEM_PATH_1_0",
+            "PERLLIB",
+        ] {
+            let value = cmd
+                .get_envs()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| v.map(OsStr::to_owned))
+                .unwrap_or_else(|| env::var_os(key));
+            if let Some(value) = value {
+                let paths = env::split_paths(&value).filter(|p| !p.starts_with(&dir));
+                let clean = env::join_paths(paths)?;
+                if clean.is_empty() {
+                    cmd.env_remove(key);
+                } else {
+                    cmd.env(key, clean);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// Resolve paths after sync_mods_link has created a newly selected directory.
+// Include symlink spellings too, since the loader and Mods link use those paths.
+fn steam_mounts(p: &mut Plan, data: &Path, importer: &Path, mods: Option<&Path>) -> Result<()> {
+    let mut mounts = Vec::new();
+    for path in [data, importer].into_iter().chain(mods) {
+        mounts.push(path.to_owned());
+        let resolved = path.canonicalize()?;
+        if resolved != path {
+            mounts.push(resolved);
+        }
+    }
+    for key in ["STEAM_COMPAT_MOUNTS", "PRESSURE_VESSEL_FILESYSTEMS_RW"] {
+        let mut entries = Vec::new();
+        for value in [env::var_os(key), p.env.get(OsStr::new(key)).cloned()]
+            .into_iter()
+            .flatten()
+        {
+            entries.extend(env::split_paths(&value).filter(|p| !p.as_os_str().is_empty()));
+        }
+        for path in &mounts {
+            if !entries.contains(path) {
+                entries.push(path.clone());
+            }
+        }
+        p.env.insert(
+            key.into(),
+            env::join_paths(entries).with_context(|| format!("Invalid path in {key}"))?,
+        );
+    }
+    Ok(())
+}
+
 // Only signal the process group we started for this loader. Never tear down a
 // shared Wine server or kill other games in the same prefix.
 struct Loader(Child);
@@ -56,7 +157,7 @@ pub fn execute(
     paths: &Paths,
     meta: &Importer,
     s: &Settings,
-    p: Plan,
+    mut p: Plan,
     app: Option<&tauri::AppHandle>,
 ) -> Result<i32> {
     let headless = app.is_none();
@@ -78,29 +179,37 @@ pub fn execute(
     } else {
         None
     };
-    // Both desktop launches and --wrap start the loader here.
     mods::sync_mods_link(&dir, s.mods_dir.as_deref())?;
-    paths.log(&format!("Starting {} in {}", meta.id, p.prefix.display()));
-    let _loader = Loader(
-        spawn(
-            command(&p.loader)
-                .current_dir(dir.parent().unwrap())
-                .envs(&p.env)
-                .envs(&p.loader_env)
-                .process_group(0),
-            app,
-        )
-        .context("Could not start 3dmloader")?,
-    );
+    paths.log(&format!("Starting {} in {}", p.summary, p.prefix.display()));
+    let _loader = if let Some(args) = &p.loader {
+        let log = File::options()
+            .create(true)
+            .append(true)
+            .open(paths.data.join("xxmi.log"))
+            .context("Cannot open xxmi.log for 3dmloader")?;
+        let mut loader = command(args);
+        loader
+            .current_dir(dir.parent().unwrap())
+            .envs(&p.env)
+            .envs(&p.loader_env)
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .process_group(0);
+        Some(Loader(
+            spawn(&mut loader, None).context("Could not start 3dmloader")?,
+        ))
+    } else {
+        steam_mounts(&mut p, &paths.data, &dir, s.mods_dir.as_deref())?;
+        None
+    };
     let mut game = command(&p.game);
     if let Some(cwd) = &p.game_dir {
         game.current_dir(cwd);
     }
-    if headless {
-        game.process_group(0);
-    }
-    let mut child = spawn(game.envs(&p.env), app).context("Could not start game")?;
+    game.process_group(0).envs(&p.env);
+    let mut start_game = || spawn(&mut game, app).context("Could not start game");
     let status = if let Some(ref mut signals) = signals {
+        let mut child = start_game()?;
         loop {
             for sig in signals.pending() {
                 if let Ok(sig) = Signal::try_from(sig) {
@@ -113,7 +222,7 @@ pub fn execute(
             thread::sleep(Duration::from_millis(40))
         }
     } else {
-        child.wait()?
+        processes::run_direct(meta.id, start_game)?
     };
     let result = code(status);
     paths.log(&format!("{} exited with status {result}", meta.id));
@@ -207,20 +316,15 @@ fn resolve(paths: &Paths, id: &str) -> Result<Launch> {
     s.env
         .insert("WINEPREFIX".into(), prefix.display().to_string());
     game.push(exe.clone().into_os_string());
-    let mut p = cli_wrap::plan(
-        meta,
-        &s,
-        game,
-        &paths.data.join("bin/3dmloader.exe"),
-        &env::vars_os().collect(),
-    )?;
+    let mut p = cli_wrap::plan(meta, &s, game, paths, &env::vars_os().collect())?;
     p.game_dir = exe.parent().map(Path::to_path_buf);
     Ok(Launch::Direct(Box::new((s, p))))
 }
 
-// Desktop launches stream output to the UI only. CLI wrappers inherit the
-// launcher's standard streams. Never persist potentially sensitive game output.
+// Only the loader writes to xxmi.log. Game output stays with the launcher
+// or streams directly to the desktop UI.
 fn spawn(cmd: &mut Command, app: Option<&tauri::AppHandle>) -> Result<Child> {
+    sanitize_appimage(cmd)?;
     let Some(app) = app else {
         return Ok(cmd.spawn()?);
     };
@@ -257,7 +361,7 @@ pub fn launch(paths: &Paths, id: &str, app: &tauri::AppHandle) -> Result<i32> {
     match resolve(paths, id)? {
         Launch::Steam(mut cmd) => {
             paths.log(&format!(
-                "Requesting {id} via Steam. Steam launch options must include the XXMI wrapper."
+                "Requesting {id} via {cmd:?}. Steam launch options must include the XXMI wrapper."
             ));
             Ok(code(spawn(&mut cmd, Some(app))?.wait()?))
         }
@@ -291,6 +395,8 @@ pub fn preview(paths: &Paths, id: &str) -> Result<String> {
             let (_, p) = *plan;
             let loader = p
                 .loader
+                .as_ref()
+                .context("Expected a direct loader command")?
                 .iter()
                 .map(|s| quote(s))
                 .collect::<Vec<_>>()

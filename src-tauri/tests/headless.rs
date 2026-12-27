@@ -43,11 +43,15 @@ fn wrapped_process_gets_original_args_and_loader_is_reaped() {
         &runner,
         r#"#!/bin/sh
 case "$1" in
-  */3dmloader.exe)
+  *3dmloader.exe)
+    env > "$HOME/loader-env"
+    echo "loader stdout"
+    echo "loader stderr" >&2
     printf '%s\n' "$PWD" "$WINEPREFIX" "$LOADER_MODE" "$2" > "$HOME/loader"
     echo $$ > "$HOME/pid"
     exec sleep 30 ;;
   *)
+    env > "$HOME/game-env"
     printf '%s\n' "$WINEPREFIX" "$@" > "$HOME/game"
     for i in $(seq 1 100); do [ -f "$HOME/pid" ] && exit 37; sleep 0.01; done
     exit 99 ;;
@@ -56,7 +60,30 @@ esac
     )
     .unwrap();
     fs::set_permissions(&runner, fs::Permissions::from_mode(0o755)).unwrap();
+    let injected = [
+        "APPIMAGE",
+        "APPDIR",
+        "OWD",
+        "GTK_DATA_PREFIX",
+        "GTK_THEME",
+        "GSETTINGS_SCHEMA_DIR",
+        "GI_TYPELIB_PATH",
+        "GIO_MODULE_DIR",
+        "GTK_EXE_PREFIX",
+        "GTK_PATH",
+        "GTK_IM_MODULE_FILE",
+        "GDK_PIXBUF_MODULE_FILE",
+    ];
     let result = cli(root)
+        .envs(injected.map(|key| (key, "/tmp/AppDir")))
+        .env(
+            "XDG_DATA_DIRS",
+            "/tmp/AppDir/usr/share:/usr/share:/tmp/AppDir-other",
+        )
+        .env(
+            "LD_LIBRARY_PATH",
+            "/keep:/tmp/AppDir/lib:/tmp/AppDir:/other",
+        )
         .env("WINEPREFIX", &prefix)
         .args(["--wrap", "wwmi", "--mode", "hook", "--"])
         .arg(runner)
@@ -64,6 +91,25 @@ esac
         .status()
         .unwrap();
     assert_eq!(result.code(), Some(37));
+    for file in ["game-env", "loader-env"] {
+        let vars = fs::read_to_string(root.join(file)).unwrap();
+        for key in injected {
+            assert!(
+                !vars
+                    .lines()
+                    .any(|line| line.starts_with(&format!("{key}="))),
+                "{vars}"
+            );
+        }
+        assert!(vars
+            .lines()
+            .any(|line| line == "XDG_DATA_DIRS=/usr/share:/tmp/AppDir-other"));
+        assert!(vars
+            .lines()
+            .any(|line| line == "LD_LIBRARY_PATH=/keep:/other"));
+    }
+    let log = fs::read_to_string(data.join("xxmi.log")).unwrap();
+    assert!(log.contains("loader stdout") && log.contains("loader stderr"));
     let loader = fs::read_to_string(root.join("loader")).unwrap();
     assert_eq!(
         loader,
@@ -106,7 +152,7 @@ fn wrapper_resolves_data_root_and_links_mods_before_starting_loader() {
         &runner,
         r#"#!/bin/sh
 case "$1" in
-  */3dmloader.exe)
+  *3dmloader.exe)
     cat "$2/Mods/example.ini" > "$HOME/result" ;;
   *)
     for i in $(seq 1 100); do grep -qs loaded "$HOME/result" && exit 0; sleep 0.01; done
@@ -187,4 +233,171 @@ fn cross_launcher_scan_includes_unmatched_games() {
     assert_eq!(game("heroic")["flatpak"], true);
     assert_eq!(game("faugus")["importerId"], "efmi");
     assert_eq!(game("aagl")["gamePath"], "/Genshin");
+}
+
+fn script(path: &Path, body: &str) {
+    fs::write(path, format!("#!/bin/sh\nset -eu\n{body}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn steam_uses_a_single_runtime_with_shared_mounts_and_loader_log() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let data = root.join("XXMI's $data");
+    let importer = data.join("importers/efmi");
+    let config = root.join("config/xxmi-linux");
+    let mods = root.join("Mods/EFMI Skins");
+    let compat = root.join("compatdata/4732690");
+    let proton = root.join("Proton-GE Latest/proton");
+    let runtime = root.join("SteamLinuxRuntime_4/_v2-entry-point");
+    for dir in [
+        &config,
+        &importer,
+        &mods,
+        &data.join("bin"),
+        &compat.join("pfx"),
+        proton.parent().unwrap(),
+        runtime.parent().unwrap(),
+    ] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let link = root.join("skins");
+    std::os::unix::fs::symlink(&mods, &link).unwrap();
+    fs::write(
+        config.join("config.json"),
+        serde_json::json!({
+            "dataDir": data,
+            "settings": {"efmi": {"modsDir": link}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(importer.join("d3dx.ini"), "[Loader]\n").unwrap();
+    fs::write(importer.join("d3d11.dll"), b"fixture").unwrap();
+    fs::write(data.join("bin/3dmloader.exe"), b"fixture").unwrap();
+    fs::write(data.join("xxmi.log"), "previous launch\n").unwrap();
+    script(
+        &root.join("steam-launch-wrapper"),
+        r#"
+echo wrapper >> "$HOME/outer"
+[ "$1" = -- ]
+shift
+exec "$@"
+"#,
+    );
+    script(
+        &root.join("reaper"),
+        r#"
+echo reaper >> "$HOME/outer"
+[ "$1 $2 $3" = "SteamLaunch AppId=4732690 --" ]
+shift 3
+exec "$@"
+"#,
+    );
+    script(
+        &runtime,
+        r#"
+echo runtime >> "$HOME/outer"
+[ "$1 $2 $3 $4" = "--verb=waitforexitandrun -- /bin/sh -c" ]
+! printenv WINEPREFIX
+[ "$STEAM_COMPAT_DATA_PATH" = "$HOME/compatdata/4732690" ]
+printf '%s\n' "$STEAM_COMPAT_MOUNTS" "$PRESSURE_VESSEL_FILESYSTEMS_RW" > "$HOME/mounts"
+export RUNTIME_PID=$$
+shift 2
+exec "$@"
+"#,
+    );
+    script(
+        &proton,
+        r#"
+[ "$1" = run ]
+case "$2" in
+  *3dmloader.exe)
+    printf '%s\n' "$RUNTIME_PID" "$PWD" "$@" "$LOADER_MODE" "$PROTONFIXES_DISABLE" "$PROTON_USE_XALIA" > "$HOME/loader"
+    echo "Loaded d3d11.dll"
+    echo "3DMigoto ready!" >&2
+    echo $$ > "$HOME/pid"
+    # Simulate a separate Wine child that ignores graceful termination.
+    (trap '' TERM; exec sleep 30) &
+    echo $! > "$HOME/loader-child"
+    exec sleep 30 ;;
+  *)
+    [ -s "$HOME/pid" ]
+    env | grep -E '^(LOADER_MODE|PROTONFIXES_DISABLE|PROTON_USE_XALIA)=' && exit 97
+    printf '%s\n' "$RUNTIME_PID" "$PWD" "$@" > "$HOME/game"
+    echo "private game output"
+    exit 37 ;;
+esac
+"#,
+    );
+    let output = cli(root)
+        .current_dir(root)
+        .env("STEAM_COMPAT_DATA_PATH", &compat)
+        .env("STEAM_COMPAT_MOUNTS", "/old:/other")
+        .env("PRESSURE_VESSEL_FILESYSTEMS_RW", "/keep")
+        .args(["--wrap", "efmi", "--"])
+        .arg(root.join("steam-launch-wrapper"))
+        .arg("--")
+        .arg(root.join("reaper"))
+        .args(["SteamLaunch", "AppId=4732690", "--"])
+        .arg(runtime)
+        .args(["--verb=waitforexitandrun", "--"])
+        .arg(proton)
+        .args([
+            "waitforexitandrun",
+            "Arknights Endfield/Endfield.exe",
+            "$(touch leaked)",
+            "--token=secret",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(37),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"private game output\n");
+    assert!(!root.join("leaked").exists());
+    let read = |name: &str| fs::read_to_string(root.join(name)).unwrap();
+    assert_eq!(read("outer"), "wrapper\nreaper\nruntime\n");
+    let mounts = read("mounts");
+    let mut lines = mounts.lines();
+    for inherited in ["/old:/other", "/keep"] {
+        let value = lines.next().unwrap();
+        assert!(value.starts_with(&format!("{inherited}:")));
+        let entries: Vec<_> = std::env::split_paths(value).collect();
+        for path in [&data, &importer, &mods] {
+            assert!(entries.contains(path), "missing {path:?} in {entries:?}");
+        }
+    }
+    let loader = read("loader");
+    let runtime_pid = loader.lines().next().unwrap();
+    let win_data = data.to_str().unwrap().replace('/', "\\");
+    assert_eq!(loader, format!("{runtime_pid}\n{}/importers\nrun\nZ:{win_data}\\bin\\3dmloader.exe\nefmi\ninject\n1\n0\n", data.display()));
+    assert_eq!(read("game"), format!("{runtime_pid}\n{}\nrun\nArknights Endfield/Endfield.exe\n$(touch leaked)\n--token=secret\n-force-d3d11\n", root.display()));
+    assert!(!Path::new("/proc").join(read("pid").trim()).exists());
+    let child = Path::new("/proc")
+        .join(read("loader-child").trim())
+        .join("cmdline");
+    // An orphan can remain a zombie until the system reaper collects it.
+    for _ in 0..50 {
+        if fs::read(&child).unwrap_or_default().is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(fs::read(child).unwrap_or_default().is_empty());
+    let log = fs::read_to_string(data.join("xxmi.log")).unwrap();
+    for text in [
+        "previous launch",
+        "Steam shared container",
+        "Loaded d3d11.dll",
+        "3DMigoto ready!",
+        "exited with status 37",
+    ] {
+        assert!(log.contains(text), "{log}");
+    }
+    assert!(!log.contains("private game output") && !log.contains("secret"));
 }

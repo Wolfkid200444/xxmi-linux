@@ -11,6 +11,7 @@ import {
   Puzzle,
   Radar,
   RefreshCw,
+  Square,
   Terminal,
   Wrench,
 } from "lucide-react";
@@ -103,16 +104,40 @@ export default function ImporterCanvas() {
 
 function LaunchButton() {
   const a = useApp();
+  if (a.stopping === a.id)
+    return (
+      <button className="start" disabled>
+        <Loader2 className="animate-spin" /> Stopping…
+      </button>
+    );
+  if (a.runningIds.includes(a.id))
+    return (
+      <button
+        className="start group bg-[#102e26] text-ready border border-ready/60 hover:bg-red-600 hover:border-red-400 hover:text-white focus-visible:bg-red-600 focus-visible:text-white"
+        title={`Click to stop ${a.meta.name}`}
+        aria-label={`Stop ${a.meta.name}`}
+        onClick={a.stop}
+        disabled={!!a.stopping}
+      >
+        <span className="row group-hover:hidden group-focus-visible:hidden">
+          <span className="size-2.5 rounded-full bg-ready motion-safe:animate-pulse" />
+          Running
+        </span>
+        <span className="hidden items-center gap-2 group-hover:flex group-focus-visible:flex">
+          <Square fill="currentColor" /> Kill
+        </span>
+      </button>
+    );
   if (a.installing)
     return (
       <button className="start" disabled>
         <Loader2 className="animate-spin" /> Installing…
       </button>
     );
-  if (a.running === a.id)
+  if (a.launching === a.id)
     return (
       <button className="start" onClick={() => a.navigate("logs")}>
-        <Loader2 className="animate-spin" /> Running…
+        <Loader2 className="animate-spin" /> Launching…
       </button>
     );
   if (!a.state.installed[a.id] || a.missingRuntime.length)
@@ -134,7 +159,7 @@ function LaunchButton() {
       </button>
     );
   return (
-    <button className="start" onClick={a.launch} disabled={!!a.running}>
+    <button className="start" onClick={a.launch} disabled={!!a.launching}>
       <Play fill="currentColor" />
       Start
     </button>

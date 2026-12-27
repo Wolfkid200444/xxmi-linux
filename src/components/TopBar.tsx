@@ -19,7 +19,11 @@ export default function TopBar() {
         {a.state.importers.map(({ id, name }) => {
           const selected = !a.home && id === a.id;
           const status = a.status(id);
-          const label = id.toUpperCase() + " — " + name;
+          const label =
+            id.toUpperCase() +
+            " — " +
+            name +
+            (status === "Running" ? " · Running" : "");
           return (
             <button
               key={id}
@@ -34,10 +38,16 @@ export default function TopBar() {
                 src={`/theme/tiles/game-tile-${id}.png`}
                 className="size-full object-cover"
               />
-              {status !== "Install" && (
-                <span
-                  className={`absolute top-0.5 right-0.5 size-1.5 rounded-full shadow ${status === "Ready" ? "bg-ready" : status === "Update" ? "bg-gold" : "border border-gold bg-black/70"}`}
-                />
+              {status === "Running" ? (
+                <span className="absolute top-1 right-1 size-2 rounded-full bg-ready ring-1 ring-black/70 shadow-[0_0_6px_#34d399]">
+                  <span className="absolute inset-0 rounded-full bg-ready motion-safe:animate-ping" />
+                </span>
+              ) : (
+                status !== "Install" && (
+                  <span
+                    className={`absolute top-0.5 right-0.5 size-1.5 rounded-full shadow ${status === "Ready" ? "bg-ready" : status === "Update" ? "bg-gold" : "border border-gold bg-black/70"}`}
+                  />
+                )
               )}
             </button>
           );

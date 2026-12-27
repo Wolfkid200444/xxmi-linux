@@ -18,6 +18,7 @@ import {
   type Scan,
   type Settings,
   type Update,
+  type View,
 } from "./backend";
 
 export const launchers: Record<Launcher, string> = {
@@ -90,23 +91,49 @@ export const defaults: Settings = {
   directLaunch: false,
 };
 export type Notice = { text: string; error: boolean };
+function readPreference(key: string) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function initialView(initial: AppState): View | null {
+  for (const view of [initial.lastView, readPreference("lastView")]) {
+    if (view === "home") return view;
+    const importer = initial.importers.find((i) => i.id === view);
+    if (importer) return importer.id;
+  }
+  return initial.bindings.gimi ? "gimi" : null;
+}
+
 export function useController(initial: AppState) {
   const [state, setState] = useState(initial);
-  const [id, setId] = useState<ImporterId>("gimi");
-  // Only the startup scan may choose a view, and never over a manual choice.
+  const [restored] = useState(() => initialView(initial));
+  const [id, setId] = useState<ImporterId>(
+    restored && restored !== "home" ? restored : "gimi",
+  );
+  // Only let the startup scan choose a view when there is no saved choice.
   const [home, setHome] = useState<boolean | null>(
-    initial.bindings.gimi ? false : null,
+    restored ? restored === "home" : null,
   );
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   function select(game: ImporterId | "xxmi") {
     if (game !== "xxmi") setId(game);
     setHome(game === "xxmi");
+    const view = game === "xxmi" ? "home" : game;
+    try {
+      localStorage.setItem("lastView", view);
+    } catch {
+      // Storage can be unavailable in an embedded webview.
+    }
+    void backend.setLastView(view).catch(console.warn);
   }
   const [unread, setUnread] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [fullPath, setFull] = useState(
-    () => localStorage.getItem("fullPath") !== "false",
+    () => readPreference("fullPath") !== "false",
   );
   const [scan, setScan] = useState<Scan>({ installs: [], launchers: [] });
   const [scanning, setScanning] = useState(false);
@@ -121,7 +148,12 @@ export function useController(initial: AppState) {
   const [wrap, setWrap] = useState("");
   const [preview, setPreview] = useState("");
   const [previewError, setPreviewError] = useState("");
-  const [running, setRunning] = useState<ImporterId | null>(null);
+  const [runningIds, setRunningIds] = useState<ImporterId[]>([]);
+  const [launching, setLaunching] = useState<ImporterId | null>(null);
+  const [stopping, setStopping] = useState<ImporterId | null>(null);
+  const stopped = useRef(new Set<ImporterId>());
+  const runningSeq = useRef(0);
+  const running = runningIds.length > 0 || !!launching || !!stopping;
   const [exit, setExit] = useState<string>("Idle");
   const [drafts, setDrafts] = useState<Partial<Record<ImporterId, Draft>>>({});
   const [saving, setSaving] = useState(false);
@@ -158,6 +190,7 @@ export function useController(initial: AppState) {
   if (!state.installed["xxmi-libs"]) missingRuntime.push("xxmi-libs");
   const dxWarn = !!meta.dx11Args.length && !saved.dx11;
   function status(key: ImporterId) {
+    if (runningIds.includes(key)) return "Running";
     if (!state.installed[key]) return "Install";
     if (available(key)) return "Update";
     if (!state.bindings[key]) return "Unbound";
@@ -177,6 +210,32 @@ export function useController(initial: AppState) {
       return () => clearTimeout(t);
     }
   }, [notice]);
+
+  const refreshRunning = useCallback(async () => {
+    const seq = ++runningSeq.current;
+    try {
+      const ids = await backend.getRunningImporters();
+      if (seq !== runningSeq.current) return;
+      setRunningIds((prev) =>
+        prev.length === ids.length && prev.every((id, i) => id === ids[i])
+          ? prev
+          : ids,
+      );
+      setLaunching((prev) => (prev && ids.includes(prev) ? null : prev));
+    } catch (error) {
+      console.warn("Could not refresh running games", error);
+    }
+  }, []);
+  useEffect(() => {
+    void refreshRunning();
+    const timer = setInterval(refreshRunning, 1500);
+    window.addEventListener("focus", refreshRunning);
+    return () => {
+      ++runningSeq.current;
+      clearInterval(timer);
+      window.removeEventListener("focus", refreshRunning);
+    };
+  }, [refreshRunning]);
 
   const refresh = useCallback(async () => {
     const seq = ++refreshSeq.current;
@@ -290,7 +349,7 @@ export function useController(initial: AppState) {
       else await backend.unbindInstall(id);
       await refresh();
       if (install) {
-        setHome(false);
+        select(id);
         setOverlay(null);
       }
       notify(install ? `${code} bound to ${install.name}` : `${code} unbound`);
@@ -338,17 +397,36 @@ export function useController(initial: AppState) {
     }
   }
   async function launch() {
-    setRunning(id);
+    stopped.current.delete(id);
+    setLaunching(id);
     setExit("Idle");
     try {
-      const result = await backend.launchImporter(id);
+      const request = backend.launchImporter(id);
+      void refreshRunning();
+      const result = await request;
+      if (stopped.current.has(id)) return;
       setExit("Exit " + result);
       if (result !== 0) fail(`${code} exited with status ${result}`);
     } catch (e) {
       setExit("Error");
       fail(e);
     } finally {
-      setRunning(null);
+      await refreshRunning();
+      setLaunching((prev) => (prev === id ? null : prev));
+    }
+  }
+  async function stop() {
+    stopped.current.add(id);
+    setStopping(id);
+    try {
+      await backend.stopImporter(id);
+      setExit("Stopped");
+    } catch (e) {
+      stopped.current.delete(id);
+      fail(e);
+    } finally {
+      await refreshRunning();
+      setStopping(null);
     }
   }
   function edit(next?: Draft) {
@@ -474,6 +552,10 @@ export function useController(initial: AppState) {
     preview,
     previewError,
     running,
+    runningIds,
+    launching,
+    stopping,
+    stop,
     exit,
     launch,
     bind,

@@ -11,6 +11,7 @@ export default function HomeCanvas() {
       <div className="grid grid-cols-3 min-[1060px]:grid-cols-6 gap-3.5">
         {a.state.importers.map(({ id, name }) => {
           const status = a.status(id);
+          const ready = status === "Ready" || status === "Running";
           return (
             <button
               key={id}
@@ -28,9 +29,9 @@ export default function HomeCanvas() {
                   {id.toUpperCase()}
                 </span>
                 <span
-                  className={`row gap-1 text-[10px] ${status === "Ready" ? "good" : status === "Install" ? "text-white/55" : "warn"}`}
+                  className={`row gap-1 text-[10px] ${ready ? "good" : status === "Install" ? "text-white/55" : "warn"}`}
                 >
-                  {status === "Ready" && <span className="dot bg-ready" />}
+                  {ready && <span className="dot bg-ready" />}
                   {status}
                 </span>
               </span>

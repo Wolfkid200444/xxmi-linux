@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 export type ImporterId = "gimi" | "srmi" | "wwmi" | "zzmi" | "himi" | "efmi";
+export type View = ImporterId | "home";
 export type PackageId = ImporterId | "3dmloader" | "xxmi-libs";
 export type Mode = "auto" | "inject" | "hook";
 export type Launcher =
@@ -60,6 +61,7 @@ export interface Settings {
   env: Record<string, string>;
 }
 export interface AppState {
+  lastView: string | null;
   dataDir: string;
   defaultDataDir: string;
   customDataDir: string | null;
@@ -98,6 +100,9 @@ export interface Progress {
 export type Folder = "mods" | "importer" | "data" | "config" | "bin";
 export const backend = {
   getAppState: () => invoke<AppState>("get_app_state"),
+  setLastView: (view: View) => invoke<void>("set_last_view", { view }),
+  getRunningImporters: () => invoke<ImporterId[]>("get_running_importers"),
+  stopImporter: (id: ImporterId) => invoke<void>("stop_importer", { id }),
   setDataDir: (path: string | null) =>
     invoke<AppState>("set_data_dir", { path }),
   scanLaunchers: () => invoke<Scan>("scan_launchers"),

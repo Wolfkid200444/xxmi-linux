@@ -31,6 +31,7 @@ async fn blocking<T: Send + 'static>(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppState {
+    last_view: Option<String>,
     data_dir: PathBuf,
     default_data_dir: PathBuf,
     custom_data_dir: Option<PathBuf>,
@@ -64,6 +65,7 @@ pub fn get_app_state() -> Reply<AppState> {
             .collect();
         Ok(AppState {
             versions: p.versions(&config)?,
+            last_view: config.last_view,
             data_dir: p.data.clone(),
             default_data_dir: Paths::default_data_dir()?,
             custom_data_dir: config.data_dir.filter(|p| p.is_absolute()),
@@ -78,6 +80,10 @@ pub fn get_app_state() -> Reply<AppState> {
                 .collect(),
         })
     })
+}
+#[tauri::command]
+pub fn set_last_view(view: String) -> Reply<()> {
+    call(|p| p.set_last_view(view))
 }
 #[tauri::command]
 pub fn set_data_dir(path: Option<String>) -> Reply<AppState> {
@@ -177,6 +183,14 @@ pub fn open_folder(app: tauri::AppHandle, folder: Folder, id: Option<String>) ->
 #[tauri::command]
 pub async fn launch_importer(app: tauri::AppHandle, id: String) -> Reply<i32> {
     blocking(move |p| injector::launch(p, &id, &app)).await
+}
+#[tauri::command]
+pub async fn get_running_importers() -> Reply<Vec<String>> {
+    blocking(|p| injector::running_importers(&p.load()?)).await
+}
+#[tauri::command]
+pub async fn stop_importer(id: String) -> Reply<()> {
+    blocking(move |p| injector::stop(p, &id)).await
 }
 #[tauri::command]
 pub fn get_wrap_command(id: String) -> Reply<String> {

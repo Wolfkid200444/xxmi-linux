@@ -68,6 +68,7 @@ type Versions = BTreeMap<String, String>;
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
+    pub last_view: Option<String>,
     pub data_dir: Option<PathBuf>,
     pub settings: BTreeMap<String, Settings>,
     pub bindings: BTreeMap<String, Install>,
@@ -112,6 +113,12 @@ impl Paths {
             paths.data = path;
         }
         Ok(paths)
+    }
+    pub fn set_last_view(&self, view: String) -> Result<()> {
+        if view != "home" {
+            importers::get(&view)?;
+        }
+        self.update(|c| c.last_view = Some(view))
     }
     pub fn set_data_dir(&self, path: Option<&str>) -> Result<()> {
         let path = path
@@ -228,6 +235,24 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn last_view_survives_other_updates_and_rejects_unknown_importers() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let paths = Paths {
+            config: tmp.path().join("config.json"),
+            data: tmp.path().to_owned(),
+        };
+        fs::write(&paths.config, b"{}")?;
+        assert_eq!(paths.load()?.last_view, None);
+        paths.set_last_view("efmi".into())?;
+        paths.set_data_dir(None)?;
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(&paths.config)?)?;
+        assert_eq!(json["lastView"], "efmi");
+        paths.set_last_view("home".into())?;
+        assert!(paths.set_last_view("unknown".into()).is_err());
+        assert_eq!(paths.load()?.last_view.as_deref(), Some("home"));
+        Ok(())
+    }
     #[test]
     fn data_directory_priority_and_reset() -> Result<()> {
         let tmp = tempfile::tempdir()?;

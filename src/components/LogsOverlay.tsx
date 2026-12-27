@@ -23,8 +23,17 @@ function parse(line: string): Entry {
   };
 }
 export default function LogsOverlay() {
-  const { overlay, running, exit, preview, previewError, setUnread, fail } =
-    useApp();
+  const {
+    overlay,
+    runningIds,
+    launching,
+    exit,
+    preview,
+    previewError,
+    setUnread,
+    fail,
+  } = useApp();
+  const running = runningIds.length > 0;
   const logs = overlay === "logs";
   const [filter, setFilter] = useState<"All" | Stream>("All");
   const [auto, setAuto] = useState(true);
@@ -72,9 +81,9 @@ export default function LogsOverlay() {
     };
   }, [fail, setUnread]);
   useEffect(() => {
-    if (running && preview)
+    if (launching && preview)
       queue.current.push({ time: Date.now(), stream: "CMD", text: preview });
-  }, [running]);
+  }, [launching]);
   const entries = useMemo(
     () =>
       [...history, ...live]
@@ -108,14 +117,16 @@ export default function LogsOverlay() {
               "badge " +
               (running
                 ? "info"
-                : exit === "Idle"
+                : exit === "Idle" || exit === "Stopped"
                   ? "muted"
                   : exit === "Exit 0"
                     ? "good"
                     : "bad")
             }
           >
-            {running ? "Running " + running.toUpperCase() + "…" : exit}
+            {running
+              ? "Running " + runningIds.join(", ").toUpperCase() + "…"
+              : exit}
           </span>
           <Segments<typeof filter>
             label="Log stream"

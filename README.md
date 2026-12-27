@@ -62,7 +62,7 @@ Use **Settings → General / Launcher → Data Directory** to change where XXMI 
 
 To keep mods elsewhere, select the game and use **Mods → Change Folder** or enter an absolute path in **Settings → Importer → Custom Mods Directory** and save. For example, EFMI can load from `/mnt/Chunky/Mods/EFMI/Skins/`. XXMI links the importer's `Mods` folder to that directory. Move or back up any existing mods and empty the original folder first. **Mods → Reset** restores an empty local folder and leaves the external files intact.
 
-The **Live Logs** overlay shows the resolved loader or Steam command, recent history and output from direct desktop launches. External wrapper processes keep their own stdout and stderr. A successful Steam handoff reports the Steam command's exit status. **Clear** removes saved log history and clears the current output view.
+The **Live Logs** overlay shows the resolved loader or Steam command, recent history and output from direct desktop launches. Both desktop launches and external wrappers append loader output to `xxmi.log`. Wrapped games keep their own stdout and stderr. A successful Steam handoff reports the Steam command's exit status. **Clear** removes saved log history and clears the current output view.
 
 Use Ctrl+0 for Home, Ctrl+1 through Ctrl+6 to switch games, Ctrl+M for mods, Ctrl+, for settings, Ctrl+R to reload state and mods, Ctrl+F to search mods, Ctrl+L to toggle logs and Escape to dismiss a dialog.
 

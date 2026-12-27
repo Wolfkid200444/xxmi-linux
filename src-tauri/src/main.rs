@@ -26,6 +26,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_app_state,
+            commands::set_last_view,
             commands::set_data_dir,
             commands::scan_launchers,
             commands::bind_install,
@@ -37,6 +38,8 @@ fn main() {
             commands::toggle_mod,
             commands::open_folder,
             commands::launch_importer,
+            commands::get_running_importers,
+            commands::stop_importer,
             commands::get_wrap_command,
             commands::get_logs,
             commands::clear_logs,
