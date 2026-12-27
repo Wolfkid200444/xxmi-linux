@@ -1,0 +1,181 @@
+use crate::{
+    importers::{self, Mode},
+    launchers::Install,
+};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    io::{Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
+
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Settings {
+    pub mode: Mode,
+    pub dx11: bool,
+    pub hunting: u8,
+    pub show_warnings: bool,
+    pub cache_shaders: bool,
+    pub prefix: Option<PathBuf>,
+    pub runner: Option<PathBuf>,
+    pub exe: Option<PathBuf>,
+    pub direct_launch: bool,
+    pub extra_args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            mode: Mode::Auto,
+            dx11: true,
+            hunting: 0,
+            show_warnings: true,
+            cache_shaders: true,
+            prefix: None,
+            runner: None,
+            exe: None,
+            direct_launch: false,
+            extra_args: vec![],
+            env: BTreeMap::new(),
+        }
+    }
+}
+impl Settings {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(self.hunting <= 2, "Hunting must be 0, 1 or 2");
+        for (key, value) in &self.env {
+            ensure!(
+                !key.is_empty() && !key.contains(['=', '\0']) && !value.contains('\0'),
+                "Invalid environment variable"
+            )
+        }
+        Ok(())
+    }
+}
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub settings: BTreeMap<String, Settings>,
+    pub bindings: BTreeMap<String, Install>,
+    pub versions: BTreeMap<String, String>,
+}
+#[derive(Clone)]
+pub struct Paths {
+    pub config: PathBuf,
+    pub data: PathBuf,
+}
+impl Paths {
+    pub fn new() -> Result<Self> {
+        Ok(Self {
+            config: dirs::config_dir()
+                .context("No config directory")?
+                .join("xxmi-linux/config.json"),
+            data: dirs::data_dir()
+                .context("No data directory")?
+                .join("xxmi-linux"),
+        })
+    }
+    pub fn importer(&self, id: &str) -> Result<PathBuf> {
+        Ok(self.data.join("importers").join(importers::get(id)?.id))
+    }
+    pub fn load(&self) -> Result<Config> {
+        let mut c: Config = match fs::read(&self.config) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .with_context(|| format!("Invalid JSON in {}", self.config.display()))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
+            Err(e) => return Err(e.into()),
+        };
+        for i in importers::IMPORTERS {
+            c.settings.entry(i.id.into()).or_default().validate()?;
+        }
+        Ok(c)
+    }
+    pub fn update(&self, f: impl FnOnce(&mut Config)) -> Result<()> {
+        fs::create_dir_all(self.config.parent().unwrap())?;
+        let lock = File::options()
+            .create(true)
+            .append(true)
+            .open(self.config.with_extension("lock"))?;
+        lock.lock()?;
+        let mut c = self.load()?;
+        f(&mut c);
+        atomic_write(&self.config, &serde_json::to_vec_pretty(&c)?)
+    }
+    pub fn log(&self, msg: &str) {
+        if fs::create_dir_all(&self.data).is_err() {
+            return;
+        }
+        if let Ok(mut file) = File::options()
+            .create(true)
+            .append(true)
+            .open(self.data.join("xxmi.log"))
+        {
+            let now = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis();
+            let _ = writeln!(file, "[{}.{:03}] {msg}", now / 1000, now % 1000);
+        }
+    }
+    pub fn logs(&self) -> Result<Vec<String>> {
+        let path = self.data.join("xxmi.log");
+        if !path.exists() {
+            return Ok(vec![]);
+        }
+        let mut f = File::open(path)?;
+        f.seek(SeekFrom::Start(f.metadata()?.len().saturating_sub(65536)))?;
+        let mut bytes = Vec::new();
+        f.read_to_end(&mut bytes)?;
+        Ok(String::from_utf8_lossy(&bytes)
+            .lines()
+            .map(str::to_owned)
+            .collect())
+    }
+}
+pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
+    let mut tmp =
+        tempfile::NamedTempFile::new_in(path.parent().context("Missing parent directory")?)?;
+    tmp.write_all(data)?;
+    if let Ok(meta) = path.symlink_metadata() {
+        ensure!(meta.is_file(), "Refusing to replace {}", path.display());
+        tmp.as_file().set_permissions(meta.permissions())?;
+    }
+    tmp.as_file().sync_all()?;
+    tmp.persist(path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn updates_merge_and_invalid_files_are_preserved() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let paths = Paths {
+            config: tmp.path().join("config/config.json"),
+            data: tmp.path().join("data"),
+        };
+        paths.update(|c| {
+            c.settings
+                .get_mut("wwmi")
+                .unwrap()
+                .extra_args
+                .push("a b".into())
+        })?;
+        paths.update(|c| {
+            c.versions.insert("wwmi".into(), "v1".into());
+        })?;
+        let cfg = paths.load()?;
+        assert_eq!(cfg.settings.len(), 6);
+        assert_eq!(cfg.settings["wwmi"].extra_args, ["a b"]);
+        assert_eq!(cfg.versions["wwmi"], "v1");
+        fs::write(&paths.config, "broken")?;
+        assert!(paths.update(|_| {}).is_err());
+        assert_eq!(fs::read_to_string(&paths.config)?, "broken");
+        Ok(())
+    }
+}

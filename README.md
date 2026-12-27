@@ -1,0 +1,84 @@
+# XXMI Linux
+
+XXMI Linux is a Tauri desktop app and command-line wrapper for existing Wine and Proton games. It manages importer packages, the shared 3DMloader runtime, mod folders, and per-game launch settings. It does not download game clients or Wine and Proton builds.
+
+![XXMI Linux Game View](docs/screenshot-main.png)
+
+![XXMI Linux Home Selector](docs/screenshot-home.png)
+
+| Importer | Game |
+| --- | --- |
+| `gimi` | Genshin Impact |
+| `srmi` | Honkai: Star Rail |
+| `wwmi` | Wuthering Waves |
+| `zzmi` | Zenless Zone Zero |
+| `himi` | Honkai Impact 3rd |
+| `efmi` | Arknights: Endfield |
+
+## Connect an existing game
+
+Make the AppImage executable, keep it at a stable path and open it. The examples below use `xxmi-linux` on your PATH. You can substitute the quoted absolute path to the AppImage.
+
+1. Choose an importer and click **Install**. Missing shared packages install automatically. Use **Packages → Check Updates** to compare installed versions with the latest GitHub releases.
+2. Click **Select Launcher** and choose a detected installation. **Show all detected installs** includes unmatched games. **+ Custom Prefix** takes absolute paths to an existing prefix, Wine or Proton runner and game executable.
+3. Check the command preview in **Settings → Wrapper**. Set missing paths in **Settings → Advanced**. Steam uses its own launch options by default. For other launchers, the desktop launch button runs the selected runner directly. To keep your launcher's original environment, use the wrapper instructions below.
+4. Put each mod in a separate folder under **Mods → Open Mods Folder**, then refresh. Switching a mod off adds `DISABLED_` to its directory name. Switching it back on removes the prefix.
+
+Automatic discovery supports Steam, An Anime Game Launcher (AAGL), The Honkers Railway Launcher (THRL), Honkers, Sleepy, Wavey, Lutris, Heroic, Bottles and Faugus. Custom Wine and Proton prefixes are bound manually. Flatpak launchers need access to the wrapper, game, runtime and data paths.
+
+## Launch wrapper
+
+```text
+xxmi-linux --list-launchers
+xxmi-linux --wrap <id> [--no-dx11] [--mode auto|hook|inject] -- <command...>
+```
+
+The wrapper takes a complete Wine, Proton or umu-run command after `--`. It starts the loader in the same prefix, forwards the original game command and waits for its exit. Choose the matching importer ID from the table. With Wine, pass the existing WINEPREFIX. For Proton, use the compatdata directory containing pfx or set WINEPREFIX to the pfx directory. For umu-run set WINEPREFIX and an absolute PROTONPATH pointing to the existing Proton installation.
+
+```sh
+WINEPREFIX="$HOME/Games/prefix" xxmi-linux --wrap gimi -- wine64 "/games/Genshin Impact/GenshinImpact.exe"
+STEAM_COMPAT_DATA_PATH="/games/steamapps/compatdata/3513350" xxmi-linux --wrap wwmi --mode inject -- "/path/to/proton" run "/games/Client-Win64-Shipping.exe"
+```
+
+**Steam** — In the game's **Properties → General → Launch Options**, paste the result of **Wrapper**. Leave `%command%` intact.
+
+```text
+xxmi-linux --wrap wwmi -- %command%
+```
+
+**Lutris** — Open **Configure → System options** and set **Command prefix** to `xxmi-linux --wrap gimi --`.
+
+**Heroic** — In the game's **Settings → Advanced → Wrapper**, set the wrapper executable to the XXMI Linux binary and its arguments to `--wrap srmi --`.
+
+**Bottles** — In the program's launch options, prepend `xxmi-linux --wrap zzmi --` to the complete Wine command. If the field only accepts Windows executable arguments, use a custom binding or wrap the full runner command from a terminal.
+
+Only Steam uses the literal `%command%` placeholder in these examples. The four tabs in **Settings → Wrapper** provide the corresponding snippets. Avoid moving the AppImage after copying its path.
+
+## Settings and diagnostics
+
+Settings are saved in `$XDG_CONFIG_HOME/xxmi-linux/config.json` (default `~/.config/xxmi-linux/config.json`). Environment overrides are stored in plain text. Enter each launch argument in its own field to preserve spaces.
+
+Packages, mod folders and `xxmi.log` live under `$XDG_DATA_HOME/xxmi-linux` (default `~/.local/share/xxmi-linux`). Open these directories from **Settings → General / Launcher**. The **Live Logs** overlay shows the resolved loader or Steam command, recent history and output from direct desktop launches. External wrapper processes keep their own stdout and stderr. A successful Steam handoff reports the Steam command's exit status. **Clear** removes saved log history and clears the current output view.
+
+Use Ctrl+0 for Home, Ctrl+1 through Ctrl+6 to switch games, Ctrl+M for mods, Ctrl+, for settings, Ctrl+R to reload state and mods, Ctrl+F to search mods, Ctrl+L to toggle logs and Escape to dismiss a dialog.
+
+## Build the AppImage
+
+Use Linux with Node.js 22.12 or newer, npm, a current stable Rust toolchain, a C/C++ build toolchain, pkg-config and development packages for GTK 3 and WebKitGTK 4.1.
+
+```sh
+npm ci
+npm run typecheck
+npm run build
+(cd src-tauri && cargo test)
+npm run appimage
+```
+
+Find the executable bundle under `src-tauri/target/release/bundle/appimage/`. For development run `npm run tauri -- dev` to start Vite and the native backend together.
+
+See [Backend integration](docs/BACKEND.md) for the command contract and package tests.
+
+
+## Theme credits
+
+The default theme wallpapers, game tiles and fonts come from [SpectrumQT/XXMI-Launcher](https://github.com/SpectrumQT/XXMI-Launcher) (GPL-3.0). Bundled fonts retain their respective copyright notices.

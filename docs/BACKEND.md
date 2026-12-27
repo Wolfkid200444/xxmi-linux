@@ -1,0 +1,55 @@
+# XXMI Linux backend
+
+## Build and test
+
+Use a Linux host with a current Rust toolchain, Node.js 22.12 or later, npm, pkg-config, GTK 3 and WebKitGTK 4.1 development files.
+
+```sh
+npm ci
+npm run build
+(cd src-tauri && cargo test)
+(cd src-tauri && cargo clippy --all-targets -- -D warnings)
+npm run appimage
+```
+
+The bundle lands under `src-tauri/target/release/bundle/appimage/`. The npm script sets the GTK library directory from pkg-config and skips linuxdeploy's second strip pass. Rust already strips the release binary. For the Cargo CLI use the same settings.
+
+```sh
+NO_STRIP=1 LD_GTK_LIBRARY_PATH="$(pkg-config --variable=libdir gtk+-3.0)" cargo tauri build
+```
+
+Run `npm run tauri -- dev` for the desktop window. To exercise the real release APIs and installation into a temporary directory, run the opt-in test from `src-tauri`.
+
+```sh
+cargo test live_package_installation -- --ignored --nocapture
+```
+
+## Desktop integration
+
+Use the typed `backend` object and exported interfaces in [src/backend.ts](../src/backend.ts). All invocations return promises. Errors reject with a message. The scan returns detected launcher roots and games, including installations whose `importerId` is null. Bind a selected record to any importer. For a custom binding, use launcher `custom`, a stable id, a name, absolute `prefix`, `runner` and `exe` paths, `flatpak: false`, and null for unused fields.
+
+Subscribe to `backend.onProgress` before installing. Its return value resolves to an unsubscribe function. Each package, including missing shared dependencies, reports its own progress. Refresh state after completion. The installer checks release asset size and available GitHub SHA-256 digests, skips Mods entries and backs up an existing d3dx.ini to d3dx.ini.bak on upgrade. Three requested SpectrumQT release endpoints currently return 404. Fallbacks follow the XXMI Launcher definitions for [GIMI](https://github.com/SpectrumQT/XXMI-Launcher/blob/main/src/xxmi_launcher/core/packages/model_importers/gimi_package.py), [ZZMI](https://github.com/SpectrumQT/XXMI-Launcher/blob/main/src/xxmi_launcher/core/packages/model_importers/zzmi_package.py) and [HIMI](https://github.com/SpectrumQT/XXMI-Launcher/blob/main/src/xxmi_launcher/core/packages/model_importers/himi_package.py).
+
+The config file is `$XDG_CONFIG_HOME/xxmi-linux/config.json`. Data lives in `$XDG_DATA_HOME/xxmi-linux/`. The respective defaults are `~/.config` and `~/.local/share`. Shared executables and libraries live in `bin/`. Each importer has its own `importers/<id>/d3dx.ini` and `Mods/`. Environment overrides are stored in plain text in the config file.
+
+## Launching
+
+Install the chosen importer before launching. The wrapper uses existing prefixes and runners. No game or Proton installer is included.
+
+```sh
+xxmi-linux --list-launchers
+WINEPREFIX=/absolute/path/to/prefix xxmi-linux --wrap gimi -- wine64 "/path/to/GenshinImpact.exe"
+xxmi-linux --wrap wwmi --no-dx11 --mode hook -- /path/to/proton run "/path/to/Client-Win64-Shipping.exe"
+```
+
+For Proton, set `STEAM_COMPAT_DATA_PATH` to the directory containing the existing `pfx` or set `WINEPREFIX` to that pfx. For umu-run, supply `WINEPREFIX` and an absolute `PROTONPATH` pointing to a local Proton directory. Use separate array elements for custom arguments, including paths containing spaces.
+
+For Steam, paste the result of `getWrapCommand(id)` into the game's launch options. Launching through Steam returns the Steam command status. Direct launch waits for the game and returns its exit code. If a sandbox hides the AppImage, data directory, or runner, provide paths visible to that launcher or choose an accessible direct runner. The scan leaves unresolved paths null for manual selection.
+
+## Desktop diagnostics
+
+`get_app_state` includes `prefixReady`, keyed by importer, for the currently selected prefix. `launch_preview` resolves the same Steam command or loader arguments used by the launch path. It omits arbitrary environment overrides. A missing binding or incomplete configuration rejects the preview without adding a log entry.
+
+`get_logs` reads the most recent 64 KiB of activity history. `log-history` sends a replacement string array when that file changes, including writes from external wrappers. Each `process-output` event carries a tuple of stream (`OUT` or `ERR`) and text from a desktop child process. Process output stays in memory. `clear_logs` removes the history file.
+
+`list_mods` and `toggle_mod` include each mod's top-level `iniCount`. `open_importer_item` opens the selected importer's d3dx.ini or, when passed a single mod folder name, that mod directory.

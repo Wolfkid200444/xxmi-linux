@@ -1,0 +1,127 @@
+// Tauri wire contract. Paths are absolute Linux paths. An unmatched install can
+// still be bound to any importer. Never stringify or shell-split extraArgs.
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
+export type ImporterId = "gimi" | "srmi" | "wwmi" | "zzmi" | "himi" | "efmi";
+export type PackageId = ImporterId | "3dmloader" | "xxmi-libs";
+export type Mode = "auto" | "inject" | "hook";
+export type Launcher =
+  | "steam"
+  | "aagl"
+  | "thrl"
+  | "honkers"
+  | "sleepy"
+  | "wavey"
+  | "lutris"
+  | "heroic"
+  | "bottles"
+  | "faugus"
+  | "custom";
+export interface Importer {
+  id: ImporterId;
+  name: string;
+  repo: string;
+  target: string;
+  defaultMode: Exclude<Mode, "auto">;
+  dx11Args: string[];
+  steamId: string | null;
+}
+export interface Install {
+  id: string;
+  launcher: Launcher;
+  name: string;
+  flatpak: boolean;
+  importerId: ImporterId | null;
+  gamePath: string | null;
+  exe: string | null;
+  prefix: string | null;
+  runner: string | null;
+  appId: string | null;
+  slug: string | null;
+  uri: string | null;
+}
+export interface Scan {
+  launchers: { kind: Launcher; root: string; flatpak: boolean }[];
+  installs: Install[];
+}
+export interface Settings {
+  mode: Mode;
+  dx11: boolean;
+  hunting: 0 | 1 | 2;
+  showWarnings: boolean;
+  cacheShaders: boolean;
+  directLaunch: boolean;
+  prefix: string | null;
+  runner: string | null;
+  exe: string | null;
+  extraArgs: string[];
+  env: Record<string, string>;
+}
+export interface AppState {
+  dataDir: string;
+  configPath: string;
+  importers: Importer[];
+  settings: Record<ImporterId, Settings>;
+  bindings: Partial<Record<ImporterId, Install>>;
+  prefixReady: Record<ImporterId, boolean>;
+  versions: Partial<Record<PackageId, string>>;
+  installed: Record<PackageId, boolean>;
+}
+export interface ModList {
+  count: number;
+  enabled: number;
+  mods: {
+    name: string;
+    folder: string;
+    iniCount: number;
+    enabled: boolean;
+    modified: number | null;
+  }[];
+}
+export interface Update {
+  id: PackageId;
+  installed: string | null;
+  latest: string | null;
+  updateAvailable: boolean;
+  error: string | null;
+}
+export interface Progress {
+  id: PackageId;
+  phase: "checking" | "downloading" | "installing" | "complete";
+  percent: number;
+}
+export type Folder = "mods" | "importer" | "data" | "config" | "bin";
+export const backend = {
+  getAppState: () => invoke<AppState>("get_app_state"),
+  scanLaunchers: () => invoke<Scan>("scan_launchers"),
+  bindInstall: (id: ImporterId, install: Install) =>
+    invoke<void>("bind_install", { id, install }),
+  unbindInstall: (id: ImporterId) => invoke<void>("unbind_install", { id }),
+  saveImporterSettings: (id: ImporterId, settings: Settings) =>
+    invoke<void>("save_importer_settings", { id, settings }),
+  installOrUpdatePackage: (id: PackageId) =>
+    invoke<string>("install_or_update_package", { id }),
+  checkUpdates: () => invoke<Update[]>("check_updates"),
+  listMods: (id: ImporterId) => invoke<ModList>("list_mods", { id }),
+  toggleMod: (id: ImporterId, folder: string, enabled: boolean) =>
+    invoke<ModList>("toggle_mod", { id, folder, enabled }),
+  openFolder: (folder: Folder, id?: ImporterId) =>
+    invoke<void>("open_folder", { folder, id }),
+  launchImporter: (id: ImporterId) => invoke<number>("launch_importer", { id }),
+  getWrapCommand: (id: ImporterId) =>
+    invoke<string>("get_wrap_command", { id }),
+  openImporterItem: (id: ImporterId, folder?: string) =>
+    invoke<void>("open_importer_item", { id, folder }),
+  launchPreview: (id: ImporterId) => invoke<string>("launch_preview", { id }),
+  clearLogs: () => invoke<void>("clear_logs"),
+  onHistory: (fn: (lines: string[]) => void) =>
+    listen<string[]>("log-history", ({ payload }) => fn(payload)),
+  onOutput: (fn: (chunk: ["OUT" | "ERR", string]) => void) =>
+    listen<["OUT" | "ERR", string]>("process-output", ({ payload }) =>
+      fn(payload),
+    ),
+  getLogs: () => invoke<string[]>("get_logs"),
+  onProgress: (fn: (p: Progress) => void) =>
+    listen<Progress>("package-progress", ({ payload }) => fn(payload)),
+};

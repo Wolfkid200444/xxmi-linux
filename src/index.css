@@ -1,0 +1,253 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Asap";
+  src: url("/theme/fonts/Asap.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Segoe UI";
+  src: url("/theme/fonts/Segoe UI.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --font-display: "Asap", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Segoe UI", "Asap", system-ui, -apple-system, sans-serif;
+  --font-mono:
+    "JetBrains Mono", "Fira Code", "Consolas", ui-monospace, monospace;
+}
+
+:root {
+  --xxmi-bg-canvas: #121316;
+  --xxmi-modal-rail: #1f2024;
+  --xxmi-modal-body: #24252a;
+  --xxmi-section: #2c2e33;
+  --xxmi-control: #2b2c30;
+  --xxmi-control-hover: #3b3e40;
+  --xxmi-separator: #3d3f44;
+  --xxmi-border-subtle: rgba(255, 255, 255, 0.08);
+  --xxmi-border-control: #565b5e;
+  --xxmi-terminal: #141518;
+
+  --xxmi-text: #e5e5e5;
+  --xxmi-text-secondary: #aaaaaa;
+  --xxmi-text-muted: #707070;
+
+  --xxmi-gold: #f0b93c;
+  --xxmi-gold-hover: #f7ca59;
+  --xxmi-gold-active: #d9a228;
+  --xxmi-gold-fg: #141518;
+
+  --xxmi-ready: #34d399;
+  --xxmi-warn: #f0b93c;
+  --xxmi-danger: #ff3636;
+  --xxmi-info: #38bdf8;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--xxmi-bg-canvas);
+  color: var(--xxmi-text);
+  font-family: var(--font-sans);
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Official XXMI thin neutral scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #55585e;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #6e727a;
+}
+
+@theme inline {
+  --color-rail: var(--xxmi-modal-rail);
+  --color-surface: var(--xxmi-modal-body);
+  --color-section: var(--xxmi-section);
+  --color-terminal: var(--xxmi-terminal);
+  --color-gold: var(--xxmi-gold);
+  --color-ready: var(--xxmi-ready);
+  --color-info: var(--xxmi-info);
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+  body {
+    font-size: 13px;
+  }
+  button,
+  input[type="checkbox"],
+  input[type="radio"] {
+    cursor: pointer;
+    accent-color: var(--xxmi-gold);
+  }
+  button:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+  button:focus-visible,
+  input:focus-visible {
+    outline: 2px solid var(--xxmi-gold);
+    outline-offset: 2px;
+  }
+  svg.lucide {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+  }
+  input:not([type]),
+  input[type="text"],
+  select {
+    @apply w-full min-w-0 h-9 px-3 rounded-md bg-[#2b2c30] border border-[#565b5e] text-[13px] text-[#eee] placeholder:text-[#888] focus:outline-none focus:border-gold transition-colors;
+  }
+  code {
+    user-select: text;
+  }
+  dialog {
+    margin: auto;
+    color: var(--xxmi-text);
+  }
+  dialog::backdrop {
+    background: rgb(0 0 0 / 0.55);
+    backdrop-filter: blur(2px);
+  }
+  dialog p {
+    @apply text-xs leading-relaxed text-[#aaa];
+  }
+}
+
+@layer components {
+  .row {
+    @apply flex items-center gap-2;
+  }
+  .between {
+    @apply flex items-center justify-between gap-3;
+  }
+  .secondary {
+    color: var(--xxmi-text-secondary);
+  }
+  .muted {
+    color: #888;
+  }
+  .warn {
+    color: var(--xxmi-warn);
+  }
+  .bad {
+    color: var(--xxmi-danger);
+  }
+  .good {
+    color: var(--xxmi-ready);
+  }
+  .info {
+    color: var(--xxmi-info);
+  }
+  .dot {
+    @apply inline-block size-[7px] rounded-full shrink-0;
+  }
+  .path {
+    @apply block truncate font-mono text-[11px] text-[#aaa];
+  }
+  .badge {
+    @apply inline-flex items-center whitespace-nowrap rounded-md bg-black/20 px-2 py-0.5 text-[11px];
+  }
+  .btn,
+  .ghost,
+  .primary,
+  .utility,
+  .quick,
+  .tool-item,
+  .start {
+    @apply inline-flex shrink-0 items-center justify-center whitespace-nowrap transition-colors;
+  }
+  .btn,
+  .ghost,
+  .primary,
+  .utility {
+    @apply h-8 gap-1.5 rounded-md;
+  }
+  .btn {
+    @apply px-3 bg-[#2b2c30] hover:bg-[#3b3e40] border border-[#565b5e] text-[13px] text-[#eee];
+  }
+  .ghost,
+  .utility {
+    @apply min-w-8 px-2 text-white/75 hover:text-white hover:bg-white/10;
+  }
+  .utility {
+    @apply relative;
+  }
+  .primary,
+  .start {
+    @apply bg-gold hover:bg-[#f7ca59] active:bg-[#d9a228] text-terminal;
+  }
+  .primary {
+    @apply px-3 font-semibold;
+  }
+  .start {
+    @apply h-[52px] min-w-[210px] px-7 rounded-lg font-display font-bold text-[20px] tracking-wide gap-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.35)];
+  }
+  .start svg {
+    @apply size-5;
+  }
+  .quick {
+    @apply h-10 px-3.5 rounded-md bg-black/55 hover:bg-black/75 backdrop-blur-sm border border-white/15 hover:border-white/30 font-display font-semibold gap-2;
+  }
+  .tool-item {
+    @apply w-full h-9 justify-start px-2.5 rounded-md gap-2.5 font-display text-[13.5px] text-[#ccc] hover:text-white hover:bg-white/10;
+  }
+  .tile {
+    background: rgb(0 0 0 / 0.4) url("/theme/tiles/game-tile-background.png")
+      center / cover padding-box;
+  }
+  .well {
+    @apply bg-terminal px-3 py-2 rounded-md text-xs;
+  }
+  .section {
+    @apply rounded-xl bg-section p-4 space-y-3.5 min-w-0;
+  }
+  .section h3 {
+    @apply font-medium text-[#aaa] text-[13px];
+  }
+  .shimmer {
+    width: 35%;
+    animation: travel 1.6s ease-in-out infinite;
+  }
+}
+@keyframes travel {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(290%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+}
