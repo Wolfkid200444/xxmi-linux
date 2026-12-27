@@ -1,0 +1,16 @@
+src-tauri/src/config.rs
+  h_0d2b7dea709e7c 37
+src-tauri/src/d3dx_ini.rs
+  h_0d2b7dea709e7c 95,102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "feade5b2eef1902856941fa102d0d87fd69b6f37",
+  "prompts": {},
+  "humans": {
+    "h_0d2b7dea709e7c": {
+      "author": "Wolfkid200444 <32025746+Wolfkid200444@users.noreply.github.com>"
+    }
+  }
+}
