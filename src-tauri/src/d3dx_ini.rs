@@ -92,14 +92,14 @@ mod tests {
     use super::*;
     #[test]
     fn preserves_comments_format_bom_and_repeated_keys() {
-        let text="\u{feff}[LOADER] ; hello\r\n; loader = old\r\n Loader\t=  old.exe  ; note\r\n[Other]\nloader = same\n[Hunting]\nhunting=2\nhunting=1\n[Logging]\nshow_warnings=0 # test\n[Rendering]\ncache_shaders = 0";
+        let text="\u{feff}[LOADER] ; hello\r\n; loader = old\r\n Loader\t=  old.exe  ; note\r\n[Other]\nloader = same\n[Hunting]\nhunting=2\nhunting=1\n[Logging]\nshow_warnings=1 # test\n[Rendering]\ncache_shaders = 0";
         let out = patch(text, &Settings::default());
         assert_eq!(
             out,
             text.replace("old.exe", "3dmloader.exe")
                 .replace("hunting=2", "hunting=0")
                 .replace("hunting=1", "hunting=0")
-                .replace("warnings=0", "warnings=1")
+                .replace("warnings=1", "warnings=0")
                 .replace("shaders = 0", "shaders = 1")
         );
     }

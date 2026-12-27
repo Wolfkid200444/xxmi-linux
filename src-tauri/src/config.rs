@@ -34,7 +34,7 @@ impl Default for Settings {
             mode: Mode::Auto,
             dx11: true,
             hunting: 0,
-            show_warnings: true,
+            show_warnings: false,
             cache_shaders: true,
             mods_dir: None,
             prefix: None,
