@@ -92,7 +92,26 @@ pub fn set_data_dir(path: Option<String>) -> Reply<AppState> {
 }
 #[tauri::command]
 pub async fn scan_launchers() -> Reply<Scan> {
-    blocking(|_| launchers::scan()).await
+    blocking(|p| {
+        let scan = launchers::scan()?;
+        let _ = p.update(|c| {
+            for binding in c.bindings.values_mut() {
+                if let Some(found) = scan.installs.iter().find(|i| i.id == binding.id) {
+                    if binding.runner.is_none() && found.runner.is_some() {
+                        binding.runner = found.runner.clone();
+                    }
+                    if binding.prefix.is_none() && found.prefix.is_some() {
+                        binding.prefix = found.prefix.clone();
+                    }
+                    if binding.exe.is_none() && found.exe.is_some() {
+                        binding.exe = found.exe.clone();
+                    }
+                }
+            }
+        });
+        Ok(scan)
+    })
+    .await
 }
 #[tauri::command]
 pub fn bind_install(id: String, install: Install) -> Reply<()> {

@@ -161,6 +161,16 @@ impl Roots {
             ),
         ]
     }
+    fn proton_dirs(&self) -> Vec<PathBuf> {
+        vec![
+            self.home.join(".local/share/Steam/compatibilitytools.d"),
+            self.home.join(".steam/steam/compatibilitytools.d"),
+            self.home.join(".steam/root/compatibilitytools.d"),
+            self.apps
+                .join("com.valvesoftware.Steam/.local/share/Steam/compatibilitytools.d"),
+            PathBuf::from("/usr/share/steam/compatibilitytools.d"),
+        ]
+    }
 }
 pub fn scan() -> Result<Scan> {
     let home = dirs::home_dir().context("No home directory")?;
@@ -216,12 +226,34 @@ fn path(value: &Value, keys: &[&str]) -> Option<PathBuf> {
 fn runner(version: Option<PathBuf>, roots: &[PathBuf]) -> Option<PathBuf> {
     let version = version?;
     let mut dirs = vec![version.clone()];
-    dirs.extend(roots.iter().map(|r| r.join(&version)));
+    for root in roots {
+        dirs.push(root.join(&version));
+        if let Some(name) = version.to_str() {
+            if !name.contains('/') {
+                for entry in entries(root) {
+                    if entry
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.eq_ignore_ascii_case(name))
+                        && !dirs.contains(&entry)
+                    {
+                        dirs.push(entry);
+                    }
+                }
+            }
+        }
+    }
     for dir in dirs {
         if dir.is_absolute() && dir.is_file() {
             return Some(dir);
         }
-        for file in ["proton", "bin/wine64", "bin/wine", "files/bin/wine64"] {
+        for file in [
+            "proton",
+            "bin/wine64",
+            "bin/wine",
+            "files/bin/wine64",
+            "files/bin/wine",
+        ] {
             let candidate = dir.join(file);
             if candidate.is_absolute() && candidate.is_file() {
                 return Some(candidate);

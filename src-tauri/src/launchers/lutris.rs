@@ -37,6 +37,11 @@ pub(super) fn scan(r: &Roots, s: &mut Scan) {
             continue;
         }
         s.launcher(Kind::Lutris, &cfg, flatpak);
+        let global_wine = read(&cfg.join("runners/wine.yml"))
+            .or_else(|| read(&data.join("runners/wine.yml")))
+            .and_then(|v| path(&v, &["/wine/custom_wine_path", "/wine/version"]));
+        let mut runner_roots = vec![data.join("runners/wine"), data.join("runners/proton")];
+        runner_roots.extend(r.proton_dirs());
         let mut games = database(&data.join("pga.db"));
         for p in entries(&cfg.join("games"))
             .into_iter()
@@ -64,8 +69,9 @@ pub(super) fn scan(r: &Roots, s: &mut Scan) {
             }
             game.runner = runner(
                 path(&v, &["/wine/custom_wine_path", "/wine/version", "/runner"])
+                    .or_else(|| global_wine.clone())
                     .or_else(|| game.runner.clone()),
-                &[data.join("runners/wine")],
+                &runner_roots,
             );
         }
         for i in games.into_values() {
